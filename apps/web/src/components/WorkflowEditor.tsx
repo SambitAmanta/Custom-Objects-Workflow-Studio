@@ -220,10 +220,10 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
             <GitBranch className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               {schema.name} Approval Flow
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs font-normal text-slate-500 dark:text-slate-400">
               Define stages, role permissions, and conditional checks between transitions.
             </p>
           </div>
@@ -231,7 +231,7 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
 
         <div className="flex items-center gap-2.5">
           {isDirty && (
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
               Unsaved changes
             </span>
           )}
@@ -240,7 +240,7 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
               type="button"
               disabled={!isDirty || isSaving}
               onClick={handleSaveWorkflow}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400"
             >
               <Save className="h-3.5 w-3.5" />
               <span>{isSaving ? "Publishing..." : "Save & Publish Flow"}</span>

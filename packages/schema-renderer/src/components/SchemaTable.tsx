@@ -238,7 +238,7 @@ export const SchemaTable: React.FC<SchemaTableProps> = ({
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="min-w-full border-collapse text-left text-sm">
           <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_rgba(226,232,240,0.95)] dark:bg-[#0D1322] dark:shadow-[0_1px_0_0_rgba(30,41,59,0.95)]">
-            <tr className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <tr className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {visibleFields.map((field) => {
                 const sortable = Boolean(onSort);
                 const isSorted = activeSortField === field.name;

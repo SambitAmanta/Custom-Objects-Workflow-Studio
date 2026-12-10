@@ -10,6 +10,7 @@ import {
   Menu,
   Moon,
   Plus,
+  Settings,
   Shield,
   Sliders,
   Sparkles,
@@ -23,12 +24,14 @@ import { CreateObjectModal } from "./components/CreateObjectModal";
 import { CopilotDrawer } from "./components/copilot/CopilotDrawer";
 import { RecordExplorer } from "./components/RecordExplorer";
 import { SchemaEditor } from "./components/SchemaEditor";
+import { SettingsView } from "./components/settings/SettingsView";
+import { ToastBar, ToastMessage } from "./components/ToastBar";
 import { WorkflowEditor } from "./components/WorkflowEditor";
 
 const SESSION_STORAGE_KEY = "schemaloom_auth_session_v1";
 const THEME_STORAGE_KEY = "schemaloom_theme_v1";
 
-type TabType = "records" | "fields" | "workflow";
+type TabType = "records" | "fields" | "workflow" | "settings";
 
 export function App() {
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -78,6 +81,15 @@ export function App() {
   const [isCreateObjectOpen, setIsCreateObjectOpen] = useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
   const [copilotInitialPrompt, setCopilotInitialPrompt] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const pushToast = useCallback((type: "success" | "error" | "info", text: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, type, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 4000);
+  }, []);
 
   // Apply Tailwind v4 `dark` class to <html>
   useEffect(() => {
@@ -106,6 +118,30 @@ export function App() {
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
     setSession(newSession);
   }, []);
+
+  const handleProfileUpdated = useCallback(
+    (nextFullName: string) => {
+      if (!session) return;
+      persistSession({ ...session, full_name: nextFullName });
+    },
+    [session, persistSession]
+  );
+
+  const handleWorkspaceRenamed = useCallback(
+    (nextName: string) => {
+      if (!session) return;
+      persistSession({
+        ...session,
+        tenant: { ...session.tenant, name: nextName },
+      });
+      setUserTenants((prev) =>
+        prev.map((t) =>
+          t.tenant_id === session.tenant.id ? { ...t, tenant_name: nextName } : t
+        )
+      );
+    },
+    [session, persistSession]
+  );
 
   const loadWorkspaceSchemas = useCallback(async () => {
     if (!session) return;
@@ -304,7 +340,7 @@ export function App() {
               <span>AI-Assisted Custom Objects &amp; Workflows</span>
             </div>
 
-            <h1 className="text-4xl leading-tight font-extrabold tracking-tight text-slate-950 sm:text-5xl dark:text-white">
+            <h1 className="text-4xl leading-tight font-semibold tracking-tight text-slate-950 sm:text-5xl dark:text-white">
               Turn custom objects into live business apps.
             </h1>
 
@@ -335,7 +371,7 @@ export function App() {
           <div className="lg:col-span-6">
             <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-200/50 dark:border-slate-800 dark:bg-[#111827] dark:shadow-black/40">
               <div className="mb-5 text-center">
-                <h2 className="text-xl font-bold text-slate-950 dark:text-white">
+                <h2 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">
                   Try SchemaLoom Studio
                 </h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -580,10 +616,10 @@ export function App() {
             <div className="flex min-w-0 items-center gap-2.5">
               <BrandLogo size="md" />
               <div className="min-w-0">
-                <h1 className="truncate text-sm font-bold tracking-tight text-slate-950 dark:text-white">
+                <h1 className="truncate text-sm font-semibold tracking-tight text-slate-950 dark:text-white">
                   SchemaLoom
                 </h1>
-                <p className="flex items-center gap-1.5 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <p className="flex items-center gap-1.5 truncate text-[11px] font-normal text-slate-500 dark:text-slate-400">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
                   <span className="truncate">
                     {session.tenant.is_demo
@@ -653,10 +689,11 @@ export function App() {
                   type="button"
                   onClick={() => {
                     setActiveSlug(s.slug);
+                    if (activeTab === "settings") setActiveTab("records");
                     setIsSidebarOpen(false);
                   }}
-                  className={`group relative flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold transition-all ${
-                    selected
+                  className={`group relative flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium transition-all ${
+                    selected && activeTab !== "settings"
                       ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/80 dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-500/30"
                       : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100"
                   }`}
@@ -691,7 +728,7 @@ export function App() {
                   setIsCreateObjectOpen(true);
                   setIsSidebarOpen(false);
                 }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:border-indigo-500/40"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:border-indigo-500/40"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>New Custom Object</span>
@@ -705,7 +742,7 @@ export function App() {
                   "Create a new custom object called Expense Report with Title, Amount, Category, and Receipt Date"
                 )
               }
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/30 dark:hover:text-indigo-300"
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/30 dark:hover:text-indigo-300"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>Design Object with AI</span>
@@ -755,14 +792,26 @@ export function App() {
           </div>
 
           <div className="flex items-center justify-between gap-2 px-0.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-bold uppercase text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("settings");
+                setIsSidebarOpen(false);
+              }}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1 text-left transition-colors hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+            >
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-semibold uppercase text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                 {(session.full_name || session.email || "G").slice(0, 1)}
               </div>
-              <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-200">
-                {session.full_name || session.email || "Guest Explorer"}
-              </p>
-            </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium text-slate-800 dark:text-slate-200">
+                  {session.full_name || session.email || "Guest Explorer"}
+                </p>
+                <p className="truncate text-[10px] font-normal text-slate-400">
+                  Account &amp; Settings
+                </p>
+              </div>
+            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -795,11 +844,15 @@ export function App() {
             </button>
 
             <div className="flex items-center gap-2.5">
-              <h2 className="text-base font-bold text-slate-950 dark:text-white">
-                {activeSchema ? activeSchema.name : "Workspace"}
+              <h2 className="text-base font-semibold tracking-tight text-slate-950 dark:text-white">
+                {activeTab === "settings"
+                  ? "Settings"
+                  : activeSchema
+                    ? activeSchema.name
+                    : "Workspace"}
               </h2>
-              {activeSchema && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+              {activeSchema && activeTab !== "settings" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   Live
                 </span>
@@ -814,6 +867,7 @@ export function App() {
                   { id: "records", label: "Records", icon: <LayoutGrid className="h-3.5 w-3.5" /> },
                   { id: "fields", label: "Fields", icon: <Sliders className="h-3.5 w-3.5" /> },
                   { id: "workflow", label: "Workflow", icon: <GitBranch className="h-3.5 w-3.5" /> },
+                  { id: "settings", label: "Settings", icon: <Settings className="h-3.5 w-3.5" /> },
                 ] as Array<{ id: TabType; label: string; icon: React.ReactNode }>
               ).map((tab) => {
                 const active = activeTab === tab.id;
@@ -822,7 +876,7 @@ export function App() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
                       active
                         ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-white"
                         : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
@@ -847,7 +901,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setIsCopilotOpen((o) => !o)}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold shadow-xs transition-all ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-xs transition-all ${
                 isCopilotOpen
                   ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
                   : "bg-gradient-to-r from-indigo-600 to-violet-600 text-white hover:from-indigo-700 hover:to-violet-700"
@@ -876,14 +930,23 @@ export function App() {
               </div>
             )}
 
-            {isLoadingSchemas && !activeSchema ? (
+            {activeTab === "settings" ? (
+              <SettingsView
+                session={session}
+                activeRole={activeRole}
+                activeObjectSlug={activeSchema?.slug || "invoice"}
+                onProfileUpdated={handleProfileUpdated}
+                onWorkspaceRenamed={handleWorkspaceRenamed}
+                onToast={pushToast}
+              />
+            ) : isLoadingSchemas && !activeSchema ? (
               <div className="flex items-center justify-center gap-2 py-24 text-sm text-slate-500">
                 <Loader2 className="h-5 w-5 animate-spin text-indigo-500" />
                 <span>Loading your workspace...</span>
               </div>
             ) : !activeSchema ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-800 dark:bg-slate-900/60">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="text-base font-semibold text-slate-900 dark:text-white">
                   No custom objects yet
                 </h3>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -894,7 +957,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setIsCreateObjectOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                     >
                       <Plus className="h-4 w-4" />
                       <span>New Custom Object</span>
@@ -905,7 +968,7 @@ export function App() {
                     onClick={() =>
                       openCopilotWithPrompt("Create a Support Ticket object with Priority and Status")
                     }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
                   >
                     <Sparkles className="h-4 w-4" />
                     <span>Design with AI</span>
@@ -918,6 +981,7 @@ export function App() {
                 role={activeRole}
                 availableSchemas={schemas}
                 onAskCopilot={(p) => openCopilotWithPrompt(p)}
+                onToast={pushToast}
               />
             ) : activeTab === "fields" ? (
               <SchemaEditor
@@ -925,6 +989,11 @@ export function App() {
                 role={activeRole}
                 availableSchemas={schemas}
                 onSaved={() => loadWorkspaceSchemas()}
+                onArchived={async () => {
+                  await loadWorkspaceSchemas();
+                  setActiveTab("records");
+                }}
+                onToast={pushToast}
               />
             ) : (
               <WorkflowEditor
@@ -1023,6 +1092,11 @@ export function App() {
         initialPrompt={copilotInitialPrompt}
         onConsumeInitialPrompt={() => setCopilotInitialPrompt(null)}
         onWorkspaceMutated={loadWorkspaceSchemas}
+      />
+
+      <ToastBar
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
     </div>
   );

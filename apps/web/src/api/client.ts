@@ -28,6 +28,65 @@ export interface UserTenantSummary {
   is_default: boolean;
 }
 
+export interface WorkspaceMember {
+  id: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  is_default: boolean;
+  is_self: boolean;
+  joined_at: string;
+}
+
+export interface WorkspaceApiKey {
+  id: string;
+  name: string;
+  key_prefix: string;
+  role: UserRole;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  is_active: boolean;
+  api_key?: string;
+}
+
+export interface WebhookEndpointItem {
+  id: string;
+  url: string;
+  role: UserRole;
+  topics: string[];
+  is_active: boolean;
+  secret_prefix: string;
+  secret?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FailedWebhookDelivery {
+  id: string;
+  endpoint_id: string;
+  target_url: string;
+  attempts: number;
+  failed_at: string;
+  payload: Record<string, any>;
+}
+
+export interface AuditEventItem {
+  id: string;
+  event_id: string;
+  type: string;
+  record_id: string;
+  version?: number | null;
+  action: string;
+  principal_id: string;
+  changed_fields: string[];
+  timestamp: string;
+  transition?: string;
+  from_state?: string;
+  to_state?: string;
+}
+
 export interface CopilotThreadSummary {
   thread_id: string;
   title: string;
@@ -300,10 +359,28 @@ export class SchemaLoomApiClient {
 
   async listRecords(
     typeSlug: string,
-    cursor?: string
+    cursor?: string,
+    options?: {
+      state?: string;
+      sortBy?: string;
+      sortDir?: "asc" | "desc";
+      filters?: Record<string, string>;
+    }
   ): Promise<{ records: RecordItem[]; next_cursor?: string; has_next: boolean }> {
     const url = new URL(`${window.location.origin}${BASE_URL}/o/${typeSlug}/`);
     if (cursor) url.searchParams.set("cursor", cursor);
+    if (options?.state && options.state !== "all") {
+      url.searchParams.set("filter[state]", options.state);
+    }
+    if (options?.sortBy) {
+      url.searchParams.set("sort_by", options.sortBy);
+      url.searchParams.set("sort_dir", options.sortDir || "asc");
+    }
+    if (options?.filters) {
+      for (const [key, val] of Object.entries(options.filters)) {
+        if (val) url.searchParams.set(key, val);
+      }
+    }
 
     const res = await fetch(url.toString(), {
       headers: this.getHeaders(),
@@ -526,6 +603,220 @@ export class SchemaLoomApiClient {
     if (!res.ok) {
       throw new Error(await this.parseError(res, "Failed to delete entry"));
     }
+  }
+
+  async archiveSchema(slug: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/schemas/types/${slug}/`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to archive custom object"));
+    }
+  }
+
+  async listRecordActivity(typeSlug: string, recordId: string): Promise<AuditEventItem[]> {
+    const res = await fetch(`${BASE_URL}/o/${typeSlug}/${recordId}/activity/`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load entry activity"));
+    }
+    const data = await res.json();
+    return data.events || [];
+  }
+
+  async listWorkspaceAudit(typeSlug?: string, limit: number = 30): Promise<AuditEventItem[]> {
+    const url = new URL(`${window.location.origin}${BASE_URL}/audit/`);
+    url.searchParams.set("limit", String(limit));
+    if (typeSlug) url.searchParams.set("type", typeSlug);
+    const res = await fetch(url.toString(), {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load audit log"));
+    }
+    const data = await res.json();
+    return data.events || [];
+  }
+
+  async updateProfile(fullName: string): Promise<{ user_id: string; email: string; full_name: string }> {
+    const res = await fetch(`${BASE_URL}/auth/me/`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ full_name: fullName }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to update profile"));
+    }
+    return res.json();
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/auth/change-password/`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to update password"));
+    }
+  }
+
+  async updateWorkspace(name: string): Promise<TenantSessionInfo> {
+    const res = await fetch(`${BASE_URL}/auth/workspace/`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to update workspace"));
+    }
+    return res.json();
+  }
+
+  async listMembers(): Promise<WorkspaceMember[]> {
+    const res = await fetch(`${BASE_URL}/auth/members/`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load workspace members"));
+    }
+    const data = await res.json();
+    return data.members || [];
+  }
+
+  async addMember(email: string, role: UserRole): Promise<WorkspaceMember> {
+    const res = await fetch(`${BASE_URL}/auth/members/`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ email, role }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to add team member"));
+    }
+    return res.json();
+  }
+
+  async updateMemberRole(membershipId: string, role: UserRole): Promise<WorkspaceMember> {
+    const res = await fetch(`${BASE_URL}/auth/members/${membershipId}/`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ role }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to update member role"));
+    }
+    return res.json();
+  }
+
+  async removeMember(membershipId: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/auth/members/${membershipId}/`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to remove team member"));
+    }
+  }
+
+  async listApiKeys(): Promise<WorkspaceApiKey[]> {
+    const res = await fetch(`${BASE_URL}/auth/api-keys/`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load API keys"));
+    }
+    const data = await res.json();
+    return data.api_keys || [];
+  }
+
+  async createApiKey(name: string, role: UserRole): Promise<WorkspaceApiKey> {
+    const res = await fetch(`${BASE_URL}/auth/api-keys/`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name, role }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to create API key"));
+    }
+    return res.json();
+  }
+
+  async revokeApiKey(keyId: string): Promise<WorkspaceApiKey> {
+    const res = await fetch(`${BASE_URL}/auth/api-keys/${keyId}/`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to revoke API key"));
+    }
+    return res.json();
+  }
+
+  async listWebhooks(): Promise<WebhookEndpointItem[]> {
+    const res = await fetch(`${BASE_URL}/webhooks/`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load webhooks"));
+    }
+    const data = await res.json();
+    return data.webhooks || [];
+  }
+
+  async createWebhook(payload: {
+    url: string;
+    role: UserRole;
+    topics: string[];
+  }): Promise<WebhookEndpointItem> {
+    const res = await fetch(`${BASE_URL}/webhooks/`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to create webhook endpoint"));
+    }
+    return res.json();
+  }
+
+  async updateWebhook(
+    endpointId: string,
+    payload: Partial<{ url: string; role: UserRole; topics: string[]; is_active: boolean }>
+  ): Promise<WebhookEndpointItem> {
+    const res = await fetch(`${BASE_URL}/webhooks/${endpointId}/`, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to update webhook endpoint"));
+    }
+    return res.json();
+  }
+
+  async deleteWebhook(endpointId: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/webhooks/${endpointId}/`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to delete webhook endpoint"));
+    }
+  }
+
+  async listFailedWebhookDeliveries(endpointId?: string): Promise<FailedWebhookDelivery[]> {
+    const url = new URL(`${window.location.origin}${BASE_URL}/webhooks/deliveries/`);
+    if (endpointId) url.searchParams.set("endpoint_id", endpointId);
+    const res = await fetch(url.toString(), {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load failed webhook deliveries"));
+    }
+    const data = await res.json();
+    return data.deliveries || [];
   }
 }
 

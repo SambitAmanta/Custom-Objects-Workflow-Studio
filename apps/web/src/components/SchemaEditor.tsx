@@ -32,6 +32,8 @@ interface SchemaEditorProps {
   role: UserRole;
   availableSchemas?: ObjectSchema[];
   onSaved: (updated: ObjectSchema) => Promise<void> | void;
+  onArchived?: (slug: string) => Promise<void> | void;
+  onToast?: (type: "success" | "error" | "info", text: string) => void;
 }
 
 const FIELD_TYPE_META: Record<FieldType, { label: string; icon: React.ReactNode }> = {
@@ -75,6 +77,8 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
   role,
   availableSchemas = [],
   onSaved,
+  onArchived,
+  onToast,
 }) => {
   const [fields, setFields] = useState<FieldDefinition[]>(schema.fields || []);
   const [permissionsMap, setPermissionsMap] = useState<
@@ -98,6 +102,8 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
 
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [isArchiving, setIsArchiving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -105,6 +111,7 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
     setFields(schema.fields || []);
     setPermissionsMap(schema.permissions?.field_permissions || {});
     setIsDirty(false);
+    setConfirmArchive(false);
     setSaveMessage(null);
     setSaveError(null);
   }, [schema]);
@@ -251,11 +258,27 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
       const published = await api.publishDraftSchema(schema.slug, true);
       setIsDirty(false);
       setSaveMessage("All field changes are saved and live.");
+      onToast?.("success", `${schema.name} schema published.`);
       await onSaved(published);
     } catch (err: any) {
       setSaveError(err?.message || "Could not save and publish field changes.");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleArchiveObject = async () => {
+    setIsArchiving(true);
+    setSaveError(null);
+    try {
+      await api.archiveSchema(schema.slug);
+      setConfirmArchive(false);
+      onToast?.("info", `${schema.name} archived.`);
+      await onArchived?.(schema.slug);
+    } catch (err: any) {
+      setSaveError(err?.message || "Could not archive custom object.");
+    } finally {
+      setIsArchiving(false);
     }
   };
 
@@ -274,30 +297,63 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({
       {/* Header Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
         <div>
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             {schema.name} Fields ({fields.length})
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs font-normal text-slate-500 dark:text-slate-400">
             Reorder columns, add validations, or control which roles can see sensitive fields.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {isDirty && (
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
               Unsaved changes
             </span>
           )}
           {canEdit && (
-            <button
-              type="button"
-              disabled={!isDirty || isSaving || fields.length === 0}
-              onClick={handleSaveAndPublish}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400"
-            >
-              <Save className="h-3.5 w-3.5" />
-              <span>{isSaving ? "Publishing..." : "Save & Publish Changes"}</span>
-            </button>
+            <>
+              {!confirmArchive ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmArchive(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-rose-500/40 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Archive Object</span>
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 dark:border-rose-500/30 dark:bg-rose-950/30">
+                  <span className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
+                    Archive {schema.name}?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmArchive(false)}
+                    className="rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-white dark:text-slate-300"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isArchiving}
+                    onClick={() => void handleArchiveObject()}
+                    className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    {isArchiving ? "Archiving..." : "Confirm"}
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={!isDirty || isSaving || fields.length === 0}
+                onClick={handleSaveAndPublish}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{isSaving ? "Publishing..." : "Save & Publish Changes"}</span>
+              </button>
+            </>
           )}
         </div>
       </div>
