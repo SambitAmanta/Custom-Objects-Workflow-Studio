@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  Building2,
   CheckCircle2,
   GitBranch,
   Layers,
@@ -16,8 +17,9 @@ import {
   X,
 } from "lucide-react";
 import { ObjectSchema, UserRole } from "@schemaloom/schema-renderer";
-import { api, AuthSession } from "./api/client";
+import { api, AuthSession, UserTenantSummary } from "./api/client";
 import { BrandLogo } from "./components/BrandLogo";
+import { CreateObjectModal } from "./components/CreateObjectModal";
 import { CopilotDrawer } from "./components/copilot/CopilotDrawer";
 import { RecordExplorer } from "./components/RecordExplorer";
 import { SchemaEditor } from "./components/SchemaEditor";
@@ -49,9 +51,13 @@ export function App() {
     return null;
   });
 
-  // Login form state
+  // Signed-out auth state
+  const [authMode, setAuthMode] = useState<"signin" | "register">("signin");
   const [email, setEmail] = useState("alice@acme.com");
   const [password, setPassword] = useState("password123");
+  const [fullName, setFullName] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [seedStarter, setSeedStarter] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isLaunchingDemo, setIsLaunchingDemo] = useState(false);
@@ -60,11 +66,16 @@ export function App() {
   const [schemas, setSchemas] = useState<ObjectSchema[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>("invoice");
   const [activeTab, setActiveTab] = useState<TabType>("records");
+  const [userTenants, setUserTenants] = useState<UserTenantSummary[]>([]);
+  const [isSwitchingWorkspace, setIsSwitchingWorkspace] = useState(false);
+  const [isCreatingWorkspaceOpen, setIsCreatingWorkspaceOpen] = useState(false);
+  const [newWorkspaceName, setNewWorkspaceName] = useState("");
   const [isSwitchingRole, setIsSwitchingRole] = useState(false);
   const [isLoadingSchemas, setIsLoadingSchemas] = useState(false);
   const [studioError, setStudioError] = useState<string | null>(null);
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isCreateObjectOpen, setIsCreateObjectOpen] = useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
   const [copilotInitialPrompt, setCopilotInitialPrompt] = useState<string | null>(null);
 
@@ -86,7 +97,14 @@ export function App() {
     localStorage.removeItem(SESSION_STORAGE_KEY);
     setSession(null);
     setSchemas([]);
+    setUserTenants([]);
     setIsCopilotOpen(false);
+  }, []);
+
+  const persistSession = useCallback((newSession: AuthSession) => {
+    api.setAuth(newSession.access_token, newSession.tenant.id);
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
+    setSession(newSession);
   }, []);
 
   const loadWorkspaceSchemas = useCallback(async () => {
@@ -110,17 +128,34 @@ export function App() {
     }
   }, [session, activeSlug, handleLogout]);
 
+  const loadUserWorkspaces = useCallback(async () => {
+    if (!session || session.tenant.is_demo) return;
+    try {
+      const tenants = await api.listUserTenants();
+      setUserTenants(tenants);
+    } catch {
+      // Non-fatal
+    }
+  }, [session]);
+
   useEffect(() => {
     if (session) {
-      loadWorkspaceSchemas();
+      void loadWorkspaceSchemas();
+      void loadUserWorkspaces();
     }
-  }, [session, loadWorkspaceSchemas]);
+  }, [session, loadWorkspaceSchemas, loadUserWorkspaces]);
 
-  const persistSession = (newSession: AuthSession) => {
-    api.setAuth(newSession.access_token, newSession.tenant.id);
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
-    setSession(newSession);
-  };
+  // Background token refresh (every 10 minutes before 15m expiry)
+  useEffect(() => {
+    if (!session) return;
+    const interval = setInterval(() => {
+      void api
+        .refreshToken()
+        .then((refreshed) => persistSession(refreshed))
+        .catch(() => {});
+    }, 10 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [session, persistSession]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,6 +166,26 @@ export function App() {
       persistSession(nextSession);
     } catch (err: any) {
       setAuthError(err?.message || "Invalid email or password.");
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setIsLoggingIn(true);
+    try {
+      const nextSession = await api.register({
+        full_name: fullName,
+        workspace_name: workspaceName,
+        email,
+        password,
+        seed_starter: seedStarter,
+      });
+      persistSession(nextSession);
+    } catch (err: any) {
+      setAuthError(err?.message || "Registration failed. Check your details.");
     } finally {
       setIsLoggingIn(false);
     }
@@ -149,6 +204,40 @@ export function App() {
       );
     } finally {
       setIsLaunchingDemo(false);
+    }
+  };
+
+  const handleSwitchWorkspace = async (tenantId: string) => {
+    if (!session || session.tenant.id === tenantId || isSwitchingWorkspace) return;
+    setIsSwitchingWorkspace(true);
+    setStudioError(null);
+    try {
+      const updated = await api.switchTenant(tenantId);
+      persistSession(updated);
+      setActiveTab("records");
+    } catch (err: any) {
+      setStudioError(err?.message || "Failed to switch workspace.");
+    } finally {
+      setIsSwitchingWorkspace(false);
+    }
+  };
+
+  const handleCreateWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newWorkspaceName.trim();
+    if (!clean) return;
+    setIsSwitchingWorkspace(true);
+    setStudioError(null);
+    try {
+      const created = await api.createWorkspace(clean, true);
+      persistSession(created);
+      setNewWorkspaceName("");
+      setIsCreatingWorkspaceOpen(false);
+      setActiveTab("records");
+    } catch (err: any) {
+      setStudioError(err?.message || "Could not create workspace.");
+    } finally {
+      setIsSwitchingWorkspace(false);
     }
   };
 
@@ -207,7 +296,7 @@ export function App() {
           </button>
         </header>
 
-        <main className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-6 py-10 lg:grid-cols-12 lg:py-16">
+        <main className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-6 py-10 lg:grid-cols-12 lg:py-14">
           {/* Left Hero Column */}
           <div className="space-y-6 lg:col-span-6">
             <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300">
@@ -229,7 +318,7 @@ export function App() {
                 "Instant Forms & Tables",
                 "Role-Protected Privacy",
                 "Visual Approval Flows",
-                "Built-in AI Object Builder",
+                "Persistent AI Assistant",
               ].map((item) => (
                 <div
                   key={item}
@@ -242,15 +331,15 @@ export function App() {
             </div>
           </div>
 
-          {/* Right Sign-In Card */}
+          {/* Right Auth Card */}
           <div className="lg:col-span-6">
             <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-200/50 dark:border-slate-800 dark:bg-[#111827] dark:shadow-black/40">
-              <div className="mb-6 text-center">
+              <div className="mb-5 text-center">
                 <h2 className="text-xl font-bold text-slate-950 dark:text-white">
                   Try SchemaLoom Studio
                 </h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Launch a private demo workspace with sample invoices in one click.
+                  Launch a private demo workspace or create your own workspace account.
                 </p>
               </div>
 
@@ -270,63 +359,193 @@ export function App() {
                 </span>
               </button>
 
-              <div className="my-5 flex items-center gap-3">
-                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                  or sign in
-                </span>
-                <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              {/* Auth Mode Toggle */}
+              <div className="my-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("signin");
+                    setAuthError(null);
+                  }}
+                  className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
+                    authMode === "signin"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("register");
+                    setAuthError(null);
+                    if (email === "alice@acme.com") {
+                      setEmail("");
+                      setPassword("");
+                    }
+                  }}
+                  className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
+                    authMode === "register"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                  }`}
+                >
+                  Create Account
+                </button>
               </div>
 
-              <form onSubmit={handleLogin} className="space-y-3.5">
-                {authError && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
-                    {authError}
+              {authMode === "signin" ? (
+                <form onSubmit={handleLogin} className="space-y-3.5">
+                  {authError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                      {authError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="login-email"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Email
+                    </label>
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
+                    />
                   </div>
-                )}
 
-                <div>
-                  <label
-                    htmlFor="login-email"
-                    className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  <div>
+                    <label
+                      htmlFor="login-password"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Password
+                    </label>
+                    <input
+                      id="login-password"
+                      type="password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isLoggingIn}
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-800"
                   >
-                    Email
-                  </label>
-                  <input
-                    id="login-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
-                  />
-                </div>
+                    {isLoggingIn ? "Signing In..." : "Sign In"}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleRegister} className="space-y-3">
+                  {authError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                      {authError}
+                    </div>
+                  )}
 
-                <div>
-                  <label
-                    htmlFor="login-password"
-                    className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="reg-fullname"
+                        className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Full Name
+                      </label>
+                      <input
+                        id="reg-fullname"
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Priya Nair"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="reg-workspace"
+                        className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Workspace Name
+                      </label>
+                      <input
+                        id="reg-workspace"
+                        type="text"
+                        required
+                        value={workspaceName}
+                        onChange={(e) => setWorkspaceName(e.target.value)}
+                        placeholder="Acme Ops"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reg-email"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Work Email
+                    </label>
+                    <input
+                      id="reg-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@company.com"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reg-password"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Password (8+ characters)
+                    </label>
+                    <input
+                      id="reg-password"
+                      type="password"
+                      required
+                      minLength={8}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Create a strong password"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={seedStarter}
+                      onChange={(e) => setSeedStarter(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>Include sample Customer Invoice object</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={isLoggingIn}
+                    className="w-full rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-500/30 dark:bg-indigo-500/20 dark:text-indigo-200 dark:hover:bg-indigo-500/30"
                   >
-                    Password
-                  </label>
-                  <input
-                    id="login-password"
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-100"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isLoggingIn}
-                  className="w-full rounded-lg border border-slate-300 bg-slate-50 px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-800"
-                >
-                  {isLoggingIn ? "Signing In..." : "Sign In"}
-                </button>
-              </form>
+                    {isLoggingIn ? "Creating Account..." : "Create Account & Workspace"}
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </main>
@@ -349,39 +568,73 @@ export function App() {
         />
       )}
 
-      {/* Left Workspace Sidebar (Viewport-locked so controls never scroll away) */}
+      {/* Left Workspace Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-64 shrink-0 flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:h-full lg:translate-x-0 dark:border-slate-800 dark:bg-[#0F1624] ${
           isSidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        {/* Brand Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5 dark:border-slate-800">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <BrandLogo size="md" />
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold tracking-tight text-slate-950 dark:text-white">
-                SchemaLoom
-              </h1>
-              <p className="flex items-center gap-1.5 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-                <span className="truncate">
-                  {session.tenant.is_demo ? "Demo Sandbox" : session.tenant.name || session.tenant.slug}
-                </span>
-              </p>
+        {/* Brand Header + Workspace Switcher */}
+        <div className="shrink-0 space-y-2.5 border-b border-slate-200 px-4 py-3.5 dark:border-slate-800">
+          <div className="flex items-center justify-between">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <BrandLogo size="md" />
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-bold tracking-tight text-slate-950 dark:text-white">
+                  SchemaLoom
+                </h1>
+                <p className="flex items-center gap-1.5 truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                  <span className="truncate">
+                    {session.tenant.is_demo
+                      ? "Demo Sandbox"
+                      : session.tenant.name || session.tenant.slug}
+                  </span>
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden dark:hover:bg-slate-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen(false)}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden dark:hover:bg-slate-800"
-          >
-            <X className="h-4 w-4" />
-          </button>
+
+          {!session.tenant.is_demo && (
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="Switch active workspace"
+                disabled={isSwitchingWorkspace || userTenants.length === 0}
+                value={session.tenant.id}
+                onChange={(e) => void handleSwitchWorkspace(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                {userTenants.length > 0 ? (
+                  userTenants.map((t) => (
+                    <option key={t.tenant_id} value={t.tenant_id}>
+                      {t.tenant_name}
+                    </option>
+                  ))
+                ) : (
+                  <option value={session.tenant.id}>{session.tenant.name}</option>
+                )}
+              </select>
+              <button
+                type="button"
+                onClick={() => setIsCreatingWorkspaceOpen(true)}
+                title="Create new workspace"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                <Building2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Custom Objects Navigation (independently scrollable middle region) */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-4">
+        {/* Custom Objects Navigation */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-4">
           <div className="space-y-1">
             <div className="flex items-center justify-between px-2 pb-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
@@ -430,18 +683,34 @@ export function App() {
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() =>
-              openCopilotWithPrompt(
-                "Create a new custom object called Expense Report with Title, Amount, Category, and Receipt Date"
-              )
-            }
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/30 dark:hover:text-indigo-300"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Design Object with AI</span>
-          </button>
+          <div className="space-y-1.5 pt-1">
+            {activeRole === "admin" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCreateObjectOpen(true);
+                  setIsSidebarOpen(false);
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:border-indigo-500/40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Custom Object</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() =>
+                openCopilotWithPrompt(
+                  "Create a new custom object called Expense Report with Title, Amount, Category, and Receipt Date"
+                )
+              }
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-700 dark:border-slate-700 dark:text-slate-400 dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/30 dark:hover:text-indigo-300"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Design Object with AI</span>
+            </button>
+          </div>
         </div>
 
         {/* Bottom Pinned Workspace Role Preview & Account */}
@@ -467,7 +736,7 @@ export function App() {
                     key={r}
                     type="button"
                     disabled={isSwitchingRole}
-                    onClick={() => handleRoleSwitch(r)}
+                    onClick={() => void handleRoleSwitch(r)}
                     className={`rounded-md py-1 text-[11px] font-semibold capitalize transition-all ${
                       activeRole === r
                         ? "bg-white text-indigo-700 shadow-xs dark:bg-indigo-600 dark:text-white"
@@ -488,10 +757,10 @@ export function App() {
           <div className="flex items-center justify-between gap-2 px-0.5">
             <div className="flex min-w-0 items-center gap-2">
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-bold uppercase text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                {(session.email || "G").slice(0, 1)}
+                {(session.full_name || session.email || "G").slice(0, 1)}
               </div>
               <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-200">
-                {session.email || "Guest Explorer"}
+                {session.full_name || session.email || "Guest Explorer"}
               </p>
             </div>
             <button
@@ -618,29 +887,43 @@ export function App() {
                   No custom objects yet
                 </h3>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Ask SchemaLoom Assistant to design your first invoice, ticket, or asset tracker.
+                  Create one manually or ask SchemaLoom Assistant to design your first tracker.
                 </p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openCopilotWithPrompt("Create a Support Ticket object with Priority and Status")
-                  }
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-                >
-                  <Sparkles className="h-4 w-4" />
-                  <span>Create First Object with AI</span>
-                </button>
+                <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+                  {activeRole === "admin" && (
+                    <button
+                      type="button"
+                      onClick={() => setIsCreateObjectOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>New Custom Object</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openCopilotWithPrompt("Create a Support Ticket object with Priority and Status")
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>Design with AI</span>
+                  </button>
+                </div>
               </div>
             ) : activeTab === "records" ? (
               <RecordExplorer
                 schema={activeSchema}
                 role={activeRole}
+                availableSchemas={schemas}
                 onAskCopilot={(p) => openCopilotWithPrompt(p)}
               />
             ) : activeTab === "fields" ? (
               <SchemaEditor
                 schema={activeSchema}
                 role={activeRole}
+                availableSchemas={schemas}
                 onSaved={() => loadWorkspaceSchemas()}
               />
             ) : (
@@ -655,12 +938,88 @@ export function App() {
         </div>
       </div>
 
+      {/* Create Workspace Modal */}
+      {isCreatingWorkspaceOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Close workspace dialog"
+            className="fixed inset-0 cursor-default bg-slate-950/50 backdrop-blur-[2px]"
+            onClick={() => setIsCreatingWorkspaceOpen(false)}
+          />
+          <form
+            onSubmit={handleCreateWorkspace}
+            className="relative z-10 w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-[#0D1322]"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Create New Workspace
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsCreatingWorkspaceOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div>
+              <label
+                htmlFor="new-workspace-name"
+                className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
+                Workspace Name
+              </label>
+              <input
+                id="new-workspace-name"
+                type="text"
+                required
+                minLength={2}
+                value={newWorkspaceName}
+                onChange={(e) => setNewWorkspaceName(e.target.value)}
+                placeholder="e.g. Finance Team, Sandbox"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCreatingWorkspaceOpen(false)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSwitchingWorkspace || newWorkspaceName.trim().length < 2}
+                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                Create &amp; Switch
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manual New Custom Object Modal */}
+      <CreateObjectModal
+        isOpen={isCreateObjectOpen}
+        onClose={() => setIsCreateObjectOpen(false)}
+        existingSchemas={schemas}
+        onCreated={async (created) => {
+          await loadWorkspaceSchemas();
+          setActiveSlug(created.slug);
+          setActiveTab("records");
+        }}
+      />
+
       {/* Embedded AI Assistant Drawer */}
       <CopilotDrawer
         isOpen={isCopilotOpen}
         onClose={() => setIsCopilotOpen(false)}
         role={activeRole}
         tenantSlug={session.tenant.slug}
+        userKey={session.email}
         initialPrompt={copilotInitialPrompt}
         onConsumeInitialPrompt={() => setCopilotInitialPrompt(null)}
         onWorkspaceMutated={loadWorkspaceSchemas}

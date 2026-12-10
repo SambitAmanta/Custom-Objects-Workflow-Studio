@@ -16,6 +16,43 @@ export interface AuthSession {
   expires_in: number;
   tenant: TenantSessionInfo;
   email?: string;
+  full_name?: string;
+}
+
+export interface UserTenantSummary {
+  tenant_id: string;
+  tenant_name: string;
+  tenant_slug: string;
+  role: UserRole;
+  is_demo: boolean;
+  is_default: boolean;
+}
+
+export interface CopilotThreadSummary {
+  thread_id: string;
+  title: string;
+  preview: string;
+  message_count: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CopilotThreadHistoryMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  toolStatuses?: { name: string; status: "running" | "done" }[];
+  approval?: {
+    payload: CopilotApprovalPayload;
+  };
+}
+
+export interface CopilotThreadDetail {
+  thread_id: string;
+  title: string;
+  updated_at?: string | null;
+  messages: CopilotThreadHistoryMessage[];
+  is_interrupted: boolean;
 }
 
 export interface CopilotQuota {
@@ -109,7 +146,81 @@ export class SchemaLoomApiClient {
       throw new Error(await this.parseError(res, "Authentication failed"));
     }
     const session: AuthSession = await res.json();
-    session.email = email;
+    session.email = session.email || email;
+    this.setAuth(session.access_token, session.tenant.id);
+    return session;
+  }
+
+  async register(payload: {
+    full_name: string;
+    workspace_name: string;
+    email: string;
+    password: string;
+    seed_starter?: boolean;
+  }): Promise<AuthSession> {
+    const res = await fetch(`${BASE_URL}/auth/register/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Registration failed"));
+    }
+    const session: AuthSession = await res.json();
+    session.email = session.email || payload.email;
+    this.setAuth(session.access_token, session.tenant.id);
+    return session;
+  }
+
+  async refreshToken(): Promise<AuthSession> {
+    const res = await fetch(`${BASE_URL}/auth/refresh/`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Session refresh failed"));
+    }
+    const session: AuthSession = await res.json();
+    this.setAuth(session.access_token, session.tenant.id);
+    return session;
+  }
+
+  async listUserTenants(): Promise<UserTenantSummary[]> {
+    const res = await fetch(`${BASE_URL}/auth/tenants/`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load workspaces"));
+    }
+    const data = await res.json();
+    return data.tenants || [];
+  }
+
+  async switchTenant(tenantId: string): Promise<AuthSession> {
+    const res = await fetch(`${BASE_URL}/auth/switch-tenant/`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ tenant_id: tenantId }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to switch workspace"));
+    }
+    const session: AuthSession = await res.json();
+    this.setAuth(session.access_token, session.tenant.id);
+    return session;
+  }
+
+  async createWorkspace(name: string, seedStarter: boolean = false): Promise<AuthSession> {
+    const res = await fetch(`${BASE_URL}/auth/workspaces/`, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name, seed_starter: seedStarter }),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to create workspace"));
+    }
+    const session: AuthSession = await res.json();
     this.setAuth(session.access_token, session.tenant.id);
     return session;
   }
@@ -274,6 +385,37 @@ export class SchemaLoomApiClient {
       throw new Error(await this.parseError(res, "Failed to fetch Copilot quota"));
     }
     return res.json();
+  }
+
+  async listCopilotThreads(): Promise<CopilotThreadSummary[]> {
+    const res = await fetch(`${BASE_URL}/copilot/threads/`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load conversation history"));
+    }
+    const data = await res.json();
+    return data.threads || [];
+  }
+
+  async getCopilotThread(threadId: string): Promise<CopilotThreadDetail> {
+    const res = await fetch(`${BASE_URL}/copilot/threads/${threadId}/`, {
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to load conversation"));
+    }
+    return res.json();
+  }
+
+  async deleteCopilotThread(threadId: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/copilot/threads/${threadId}/`, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.parseError(res, "Failed to delete conversation"));
+    }
   }
 
   private async consumeSseStream(res: Response, callbacks: CopilotStreamCallbacks): Promise<void> {

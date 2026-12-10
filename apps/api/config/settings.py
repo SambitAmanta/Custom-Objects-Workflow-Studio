@@ -133,6 +133,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "tenant": os.getenv("THROTTLE_RATE_TENANT", "300/min"),
         "demo_sandbox": os.getenv("THROTTLE_RATE_DEMO_SANDBOX", "10/hour"),
+        "register": os.getenv("THROTTLE_RATE_REGISTER", "10/hour"),
     },
     "UNAUTHENTICATED_USER": None,
 }

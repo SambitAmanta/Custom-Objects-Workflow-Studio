@@ -12,6 +12,7 @@ export interface SchemaFormProps {
   onCancel?: () => void;
   isSubmitting?: boolean;
   submitLabel?: string;
+  referenceOptions?: Record<string, Array<{ id: string; label: string }>>;
 }
 
 const INPUT_CLASS =
@@ -25,6 +26,7 @@ export const SchemaForm: React.FC<SchemaFormProps> = ({
   onCancel,
   isSubmitting = false,
   submitLabel,
+  referenceOptions,
 }) => {
   const [formData, setFormData] = useState<Record<string, any>>(() => {
     const initial: Record<string, any> = { ...initialData };
@@ -191,6 +193,22 @@ export const SchemaForm: React.FC<SchemaFormProps> = ({
                 {(field.options || field.validation_rules?.options || []).map((opt) => (
                   <option key={opt} value={opt}>
                     {opt}
+                  </option>
+                ))}
+              </select>
+            ) : field.type === "reference" &&
+              (referenceOptions?.[field.target_type || ""]?.length || 0) > 0 ? (
+              <select
+                id={`field-${field.name}`}
+                value={val ?? ""}
+                disabled={!editable}
+                onChange={(e) => setFieldValue(field.name, e.target.value)}
+                className={INPUT_CLASS}
+              >
+                <option value="">Select linked {field.target_type || "entry"}...</option>
+                {(referenceOptions?.[field.target_type || ""] || []).map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
