@@ -5,7 +5,7 @@ from apps.authentication.models import ApiKey, TenantMembership
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from rest_framework import authentication, exceptions
+from rest_framework import authentication, exceptions, permissions
 
 User = get_user_model()
 
@@ -148,3 +148,15 @@ class ApiKeyAuthentication(authentication.BaseAuthentication):
             is_demo=api_key.tenant.is_demo,
         )
         return (AnonymousUser(), principal)
+
+
+class IsTenantAuthenticated(permissions.BasePermission):
+    """Allow authenticated human users or valid tenant-scoped machine API key principals."""
+
+    def has_permission(self, request, view):
+        if request.user and getattr(request.user, "is_authenticated", False):
+            return True
+        auth = getattr(request, "auth", None)
+        return bool(
+            auth and getattr(auth, "is_authenticated", False) and getattr(auth, "tenant_id", None)
+        )
