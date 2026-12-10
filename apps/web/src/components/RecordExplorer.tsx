@@ -581,8 +581,10 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
       {/* Slide-Over Record Inspector Sheet */}
       {selectedRecord && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div
-            className="fixed inset-0 bg-slate-950/45 backdrop-blur-[2px]"
+          <button
+            type="button"
+            aria-label="Close entry inspector"
+            className="fixed inset-0 cursor-default bg-slate-950/45 backdrop-blur-[2px]"
             onClick={() => setSelectedRecord(null)}
           />
           <div className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0D1322]">
@@ -731,8 +733,10 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
       {/* Create Entry Slide-Over Sheet */}
       {isCreateOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div
-            className="fixed inset-0 bg-slate-950/45 backdrop-blur-[2px]"
+          <button
+            type="button"
+            aria-label="Close create entry panel"
+            className="fixed inset-0 cursor-default bg-slate-950/45 backdrop-blur-[2px]"
             onClick={() => setIsCreateOpen(false)}
           />
           <div className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0D1322]">

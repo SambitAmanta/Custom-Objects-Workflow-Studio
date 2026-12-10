@@ -437,7 +437,7 @@ export const CopilotDrawer: React.FC<CopilotDrawerProps> = ({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          sendPrompt();
+          void sendPrompt();
         }}
         className="border-t border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/70"
       >

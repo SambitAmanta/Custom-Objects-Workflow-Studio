@@ -46,11 +46,9 @@ const FIELD_TYPE_META: Record<FieldType, { label: string; icon: React.ReactNode 
 type PrivacyPreset = "standard" | "protected" | "admin_only";
 
 function slugifyFieldKey(label: string): string {
-  const cleaned = label
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
+  let cleaned = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  while (cleaned.startsWith("_")) cleaned = cleaned.slice(1);
+  while (cleaned.endsWith("_")) cleaned = cleaned.slice(0, -1);
   if (!cleaned) return "custom_field";
   return /^[a-z]/.test(cleaned) ? cleaned.slice(0, 48) : `f_${cleaned}`.slice(0, 48);
 }
@@ -440,10 +438,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
               ) : (
                 <form onSubmit={handleAddField} className="space-y-3.5">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <label
+                      htmlFor="schema-new-label"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
                       Field Label
                     </label>
                     <input
+                      id="schema-new-label"
                       type="text"
                       required
                       disabled={!canEdit}
@@ -455,10 +457,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <label
+                      htmlFor="schema-new-type"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
                       Field Type
                     </label>
                     <select
+                      id="schema-new-type"
                       disabled={!canEdit}
                       value={newType}
                       onChange={(e) => setNewType(e.target.value as FieldType)}
@@ -476,10 +482,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                   {/* Type-Specific Rules */}
                   {newType === "enum" && (
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      <label
+                        htmlFor="schema-new-options"
+                        className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                      >
                         Dropdown Choices (comma-separated)
                       </label>
                       <input
+                        id="schema-new-options"
                         type="text"
                         disabled={!canEdit}
                         value={newOptions}
@@ -493,10 +503,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                   {newType === "number" && (
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                        <label
+                          htmlFor="schema-new-min"
+                          className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                        >
                           Minimum Value
                         </label>
                         <input
+                          id="schema-new-min"
                           type="number"
                           disabled={!canEdit}
                           value={newMin}
@@ -506,10 +520,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                        <label
+                          htmlFor="schema-new-max"
+                          className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                        >
                           Maximum Value
                         </label>
                         <input
+                          id="schema-new-max"
                           type="number"
                           disabled={!canEdit}
                           value={newMax}
@@ -525,10 +543,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                     <div className="space-y-2.5">
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
-                          <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                          <label
+                            htmlFor="schema-new-min-len"
+                            className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                          >
                             Min Characters
                           </label>
                           <input
+                            id="schema-new-min-len"
                             type="number"
                             min={0}
                             disabled={!canEdit}
@@ -539,10 +561,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                           />
                         </div>
                         <div>
-                          <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                          <label
+                            htmlFor="schema-new-max-len"
+                            className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                          >
                             Max Characters
                           </label>
                           <input
+                            id="schema-new-max-len"
                             type="number"
                             min={1}
                             disabled={!canEdit}
@@ -554,10 +580,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                         </div>
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                        <label
+                          htmlFor="schema-new-pattern"
+                          className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                        >
                           Format Validation
                         </label>
                         <select
+                          id="schema-new-pattern"
                           disabled={!canEdit}
                           value={newPatternPreset}
                           onChange={(e) =>
@@ -575,10 +605,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
 
                   {/* Privacy Preset */}
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <label
+                      htmlFor="schema-new-privacy"
+                      className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
                       Role Privacy
                     </label>
                     <select
+                      id="schema-new-privacy"
                       disabled={!canEdit}
                       value={privacyPreset}
                       onChange={(e) => setPrivacyPreset(e.target.value as PrivacyPreset)}

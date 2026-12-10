@@ -68,7 +68,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = ({ chart, isDark 
       }
     };
 
-    renderDiagram();
+    void renderDiagram();
 
     return () => {
       isMounted = false;

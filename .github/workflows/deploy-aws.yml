@@ -106,7 +106,7 @@ jobs:
         env:
           VITE_API_URL: ${{ secrets.PROD_API_URL }}
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run build
           aws s3 sync apps/web/dist s3://schemaloom-${{ inputs.environment }}-studio-web --delete
           if [ -n "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" ]; then

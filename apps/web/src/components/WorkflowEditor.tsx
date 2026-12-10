@@ -110,13 +110,16 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
     return lines.join("\n");
   }, [states, initialState, transitions]);
 
+  const slugifyToken = (input: string): string => {
+    let cleaned = input.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    while (cleaned.startsWith("_")) cleaned = cleaned.slice(1);
+    while (cleaned.endsWith("_")) cleaned = cleaned.slice(0, -1);
+    return cleaned;
+  };
+
   const handleAddStage = (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = newStateInput
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "");
+    const raw = slugifyToken(newStateInput);
     if (!raw || states.includes(raw)) return;
     setStates((prev) => [...prev, raw]);
     setNewStateInput("");
@@ -136,11 +139,7 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
 
   const handleAddTransition = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = newRuleName
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "");
+    const cleanName = slugifyToken(newRuleName);
     if (!cleanName || !newFrom || !newTo || newRoles.length === 0) return;
 
     let conditions: Record<string, any> | undefined;
@@ -385,10 +384,14 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
               </h4>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                <label
+                  htmlFor="wf-rule-label"
+                  className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
                   Action Button Label
                 </label>
                 <input
+                  id="wf-rule-label"
                   type="text"
                   required
                   value={newRuleName}
@@ -400,10 +403,14 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  <label
+                    htmlFor="wf-from-stage"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
                     From Stage
                   </label>
                   <select
+                    id="wf-from-stage"
                     value={newFrom}
                     onChange={(e) => setNewFrom(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
@@ -416,10 +423,14 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  <label
+                    htmlFor="wf-to-stage"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
                     To Stage
                   </label>
                   <select
+                    id="wf-to-stage"
                     value={newTo}
                     onChange={(e) => setNewTo(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"

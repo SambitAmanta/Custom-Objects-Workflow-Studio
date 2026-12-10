@@ -286,10 +286,14 @@ export function App() {
                 )}
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label
+                    htmlFor="login-email"
+                    className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
                     Email
                   </label>
                   <input
+                    id="login-email"
                     type="email"
                     required
                     value={email}
@@ -299,10 +303,14 @@ export function App() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label
+                    htmlFor="login-password"
+                    className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
                     Password
                   </label>
                   <input
+                    id="login-password"
                     type="password"
                     required
                     value={password}
@@ -333,8 +341,10 @@ export function App() {
     <div className="flex min-h-screen bg-slate-50 text-slate-900 lg:h-screen lg:overflow-hidden dark:bg-[#0B0F19] dark:text-slate-100">
       {/* Mobile Sidebar Backdrop */}
       {isSidebarOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-950/50 backdrop-blur-[2px] lg:hidden"
+        <button
+          type="button"
+          aria-label="Close navigation sidebar"
+          className="fixed inset-0 z-30 cursor-default bg-slate-950/50 backdrop-blur-[2px] lg:hidden"
           onClick={() => setIsSidebarOpen(false)}
         />
       )}
