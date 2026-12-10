@@ -1,4 +1,4 @@
-# VPC and Networking Configuration for Forge Production
+# VPC and Networking Configuration for SchemaLoom Production
 data "aws_availability_zones" "available" {
   state = "available"
 }

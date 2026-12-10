@@ -1,11 +1,11 @@
-# Forge: AWS Architecture & Deployment Guide
+# SchemaLoom: AWS Architecture & Deployment Guide
 
 > [!NOTE]
 > **Architecture & Deployment Scope**: This guide documents two architectures:
 > 1. An **Enterprise Reference Architecture** (multi-tier ECS Fargate, ALB, Multi-AZ RDS, and CloudFront declared in `infra/terraform/`, reference blueprint only / not actively deployed to AWS to prevent ongoing cloud hosting charges).
 > 2. A **Cost-Optimized Single-Instance Deployment** (~$15–$20/mo via EC2 + Docker Compose + Caddy + MongoDB Atlas M0 + real AWS SQS/S3 via IAM roles).
 >
-> In local development and CI testing, Forge runs against LocalStack (SQS/S3) and Docker Compose. Do not claim live production AWS hosting until an environment is actually provisioned.
+> In local development and CI testing, SchemaLoom runs against LocalStack (SQS/S3) and Docker Compose. Do not claim live production AWS hosting until an environment is actually provisioned.
 
 ---
 
@@ -45,8 +45,8 @@ MongoDB Atlas (rs0)      AWS RDS PostgreSQL 16    MongoDB outbox Collection
          │                                                 │
          │                                                 ▼ (Thin Event payload)
          │                                        AWS Standard SQS Queues
-         │                                         • forge-prod-events-queue
-         │                                         • forge-prod-events-dlq (Dead Letter)
+         │                                         • schemaloom-prod-events-queue
+         │                                         • schemaloom-prod-events-dlq (Dead Letter)
          │                                                 │
          ├─────────────────────────────────────────────────┤
          ▼                                                 ▼
@@ -103,13 +103,13 @@ For personal hosting, recruiter demos, or testing real AWS integrations without 
   - `workers`: Outbox relay, SQS webhook consumer, and S3 CSV exporter.
   - `postgres`: PostgreSQL 16 container with local EBS persistence.
   - `caddy`: Reverse proxy providing:
-    - Automatic TLS/SSL certificates via Let's Encrypt using `sslip.io` (e.g., `forge.<PUBLIC_IP>.sslip.io`) without purchasing a custom domain.
+    - Automatic TLS/SSL certificates via Let's Encrypt using `sslip.io` (e.g., `schemaloom.<PUBLIC_IP>.sslip.io`) without purchasing a custom domain.
     - Reverse proxies `/api/*` to Django on `localhost:8000`.
     - Directly serves pre-built static React 19 Web Studio SPA files (`dist/`).
 - **Managed Document DB**: MongoDB Atlas M0 Free Tier (3-node replica set `rs0`, 512 MB storage, 100 ops/s cap).
 - **Real AWS Services via EC2 IAM Instance Profile**:
-  - AWS Standard SQS (`forge-prod-events-queue`) and DLQ (`forge-prod-events-dlq`).
-  - AWS S3 private bucket for CSV exports (`forge-prod-csv-exports`).
+  - AWS Standard SQS (`schemaloom-prod-events-queue`) and DLQ (`schemaloom-prod-events-dlq`).
+  - AWS S3 private bucket for CSV exports (`schemaloom-prod-csv-exports`).
   - EC2 IAM instance profile attaches least-privilege permissions directly to the instance, eliminating hardcoded access keys on disk.
 - **Critical Security & Cost Guardrails**:
   - **IMDSv2 Enforced**: Run with hop limit 1 to prevent SSRF exfiltration of IAM instance credentials:
@@ -119,7 +119,7 @@ For personal hosting, recruiter demos, or testing real AWS integrations without 
       --http-tokens required \
       --http-put-response-hop-limit 1
     ```
-  - **SSRF Blocklist**: Forge's SSRF validator in `apps/workers/consumers.py` explicitly rejects `169.254.169.254` and private ranges (`ipaddress.is_global`).
+  - **SSRF Blocklist**: SchemaLoom's SSRF validator in `apps/workers/consumers.py` explicitly rejects `169.254.169.254` and private ranges (`ipaddress.is_global`).
   - **AWS Budgets Alert**: Create a budget alert at **$5.00** and **$15.00** to notify you immediately of unexpected charges.
   - **Atlas M0 Warmup**: Free Atlas clusters sleep when idle; send an HTTP request to wake up the cluster 60 seconds before live demos.
 
@@ -151,12 +151,12 @@ aws sts get-caller-identity
 1. Sign in to [MongoDB Atlas](https://www.mongodb.com/cloud/atlas).
 2. Create a cluster in AWS `us-east-1` (M0 Free Tier or M10 Dedicated).
 3. Under **Security > Database Access**:
-   - Create user `forge_prod_user` with read and write access to `forge_tenant_data`.
+   - Create user `schemaloom_prod_user` with read and write access to `schemaloom_tenant_data`.
 4. Under **Security > Network Access**:
    - Add your NAT Gateway Elastic IP (or `0.0.0.0/0` during initial setup with strong password auth, then restrict to NAT IP once Terraform provisions).
 5. Copy the standard connection string:
    ```
-   mongodb+srv://forge_prod_user:<PASSWORD>@<CLUSTER_HOST>/?retryWrites=true&w=majority
+   mongodb+srv://schemaloom_prod_user:<PASSWORD>@<CLUSTER_HOST>/?retryWrites=true&w=majority
    ```
 
 #### 2. PostgreSQL 16 RDS (Automated via Terraform)
@@ -171,7 +171,7 @@ The directory `infra/terraform/` contains modular Terraform configurations:
 - `security_groups.tf`: Least-privilege ingress/egress rules between ALB, ECS API, ECS Workers, and RDS.
 - `rds.tf`: AWS RDS PostgreSQL 16 instance (`db.t4g.micro`) with SSM parameter storage.
 - `alb.tf`: Application Load Balancer with unauthenticated liveness health check on `/healthz` (matcher: `200`).
-- `main.tf`: AWS Standard SQS Queue (`forge-prod-events-queue`), Dead Letter Queue (`forge-prod-events-dlq`), and encrypted S3 export bucket.
+- `main.tf`: AWS Standard SQS Queue (`schemaloom-prod-events-queue`), Dead Letter Queue (`schemaloom-prod-events-dlq`), and encrypted S3 export bucket.
 - `ecs.tf`: ECS Fargate cluster, task definitions, CloudWatch log streams, and IAM execution/task roles.
 - `frontend.tf`: S3 bucket with CloudFront Origin Access Control (OAC), multi-origin routing (S3 static files + ALB `/api/*`), and SPA 404 rewrite rules.
 
@@ -186,18 +186,18 @@ terraform init
 terraform plan -out=tfplan \
   -var="environment=prod" \
   -var="aws_region=us-east-1" \
-  -var="app_name=forge"
+  -var="app_name=schemaloom"
 
 # 3. Apply infrastructure
 terraform apply tfplan
 ```
 
 Take note of the Terraform output values:
-- `alb_dns_name`: e.g. `forge-prod-alb-123456789.us-east-1.elb.amazonaws.com`
+- `alb_dns_name`: e.g. `schemaloom-prod-alb-123456789.us-east-1.elb.amazonaws.com`
 - `cloudfront_domain_name`: e.g. `d123456abcdef8.cloudfront.net`
-- `events_queue_url`: e.g. `https://sqs.us-east-1.amazonaws.com/<ACCOUNT_ID>/forge-prod-events-queue`
-- `exports_bucket_name`: e.g. `forge-prod-csv-exports-us-east-1`
-- `rds_endpoint`: e.g. `forge-prod-pg.c123456789.us-east-1.rds.amazonaws.com:5432`
+- `events_queue_url`: e.g. `https://sqs.us-east-1.amazonaws.com/<ACCOUNT_ID>/schemaloom-prod-events-queue`
+- `exports_bucket_name`: e.g. `schemaloom-prod-csv-exports-us-east-1`
+- `rds_endpoint`: e.g. `schemaloom-prod-pg.c123456789.us-east-1.rds.amazonaws.com:5432`
 
 ---
 
@@ -208,26 +208,26 @@ Store production cryptographic secrets in AWS Systems Manager Parameter Store:
 ```bash
 # 1. Django Secret Key (50+ random characters)
 aws ssm put-parameter \
-  --name "/forge/prod/DJANGO_SECRET_KEY" \
+  --name "/schemaloom/prod/DJANGO_SECRET_KEY" \
   --value "$(openssl rand -base64 48)" \
   --type SecureString --overwrite
 
-# 2. Forge Server Secret (64 hex characters for HMAC-SHA256 uniqueness hashes)
+# 2. SchemaLoom Server Secret (64 hex characters for HMAC-SHA256 uniqueness hashes)
 aws ssm put-parameter \
-  --name "/forge/prod/FORGE_SERVER_SECRET" \
+  --name "/schemaloom/prod/SCHEMALOOM_SERVER_SECRET" \
   --value "$(openssl rand -hex 32)" \
   --type SecureString --overwrite
 
 # 3. JWT Signing Key (32+ characters)
 aws ssm put-parameter \
-  --name "/forge/prod/JWT_SECRET_KEY" \
+  --name "/schemaloom/prod/JWT_SECRET_KEY" \
   --value "$(openssl rand -base64 36)" \
   --type SecureString --overwrite
 
 # 4. MongoDB Atlas Connection URI
 aws ssm put-parameter \
-  --name "/forge/prod/MONGO_URI" \
-  --value "mongodb+srv://forge_prod_user:<PASSWORD>@<ATLAS_HOST>/?retryWrites=true&w=majority" \
+  --name "/schemaloom/prod/MONGO_URI" \
+  --value "mongodb+srv://schemaloom_prod_user:<PASSWORD>@<ATLAS_HOST>/?retryWrites=true&w=majority" \
   --type SecureString --overwrite
 ```
 
@@ -237,8 +237,8 @@ aws ssm put-parameter \
 
 #### 1. Create ECR Repositories:
 ```bash
-aws ecr create-repository --repository-name forge-api --region us-east-1
-aws ecr create-repository --repository-name forge-workers --region us-east-1
+aws ecr create-repository --repository-name schemaloom-api --region us-east-1
+aws ecr create-repository --repository-name schemaloom-workers --region us-east-1
 ```
 
 #### 2. Log In to ECR:
@@ -249,16 +249,16 @@ aws ecr get-login-password --region us-east-1 | docker login --username AWS --pa
 
 #### 3. Build & Push API Image:
 ```bash
-docker build -t forge-api:latest -f apps/api/Dockerfile .
-docker tag forge-api:latest ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/forge-api:latest
-docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/forge-api:latest
+docker build -t schemaloom-api:latest -f apps/api/Dockerfile .
+docker tag schemaloom-api:latest ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/schemaloom-api:latest
+docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/schemaloom-api:latest
 ```
 
 #### 4. Build & Push Workers Image:
 ```bash
-docker build -t forge-workers:latest -f apps/workers/Dockerfile .
-docker tag forge-workers:latest ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/forge-workers:latest
-docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/forge-workers:latest
+docker build -t schemaloom-workers:latest -f apps/workers/Dockerfile .
+docker tag schemaloom-workers:latest ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/schemaloom-workers:latest
+docker push ${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/schemaloom-workers:latest
 ```
 
 ---
@@ -272,8 +272,8 @@ SUBNET_ID=$(terraform output -json private_subnet_ids | jq -r '.[0]')
 SEC_GROUP=$(terraform output -json ecs_api_security_group_id | jq -r '.')
 
 aws ecs run-task \
-  --cluster forge-prod-cluster \
-  --task-definition forge-prod-api \
+  --cluster schemaloom-prod-cluster \
+  --task-definition schemaloom-prod-api \
   --launch-type FARGATE \
   --network-configuration "awsvpcConfiguration={subnets=[\"${SUBNET_ID}\"],securityGroups=[\"${SEC_GROUP}\"],assignPublicIp=\"DISABLED\"}" \
   --overrides '{"containerOverrides": [{"name": "api", "command": ["python", "scripts/seed_demo.py"]}]}'
@@ -281,7 +281,7 @@ aws ecs run-task \
 
 Monitor migration logs in CloudWatch:
 ```bash
-aws logs tail /ecs/forge-prod-api --follow
+aws logs tail /ecs/schemaloom-prod-api --follow
 ```
 
 ---
@@ -298,12 +298,12 @@ aws logs tail /ecs/forge-prod-api --follow
 
 2. Sync static assets to the private S3 bucket:
    ```bash
-   aws s3 sync apps/web/dist s3://forge-prod-studio-web --delete
+   aws s3 sync apps/web/dist s3://schemaloom-prod-studio-web --delete
    ```
 
 3. Invalidate CloudFront cache:
    ```bash
-   DIST_ID=$(aws cloudfront list-distributions --query "DistributionList.Items[?Aliases.Items!=null && contains(Origins.Items[0].DomainName, 'forge-prod-studio-web')].Id" --output text)
+   DIST_ID=$(aws cloudfront list-distributions --query "DistributionList.Items[?Aliases.Items!=null && contains(Origins.Items[0].DomainName, 'schemaloom-prod-studio-web')].Id" --output text)
    aws cloudfront create-invalidation --distribution-id $DIST_ID --paths "/*"
    ```
 
@@ -314,7 +314,7 @@ aws logs tail /ecs/forge-prod-api --follow
 1. **Verify Unauthenticated Liveness Probe (`/healthz`)**:
    ```bash
    curl -i http://<ALB_DNS_NAME>/healthz
-   # Expect HTTP 200 OK: {"status": "ok", "service": "forge-api"}
+   # Expect HTTP 200 OK: {"status": "ok", "service": "schemaloom-api"}
    ```
 
 2. **Verify Authenticated & Tenant-Scoped Middleware**:
@@ -331,13 +331,13 @@ aws logs tail /ecs/forge-prod-api --follow
 4. **Verify Outbox Relay & SQS Dispatching**:
    Inspect CloudWatch logs for the worker task:
    ```bash
-   aws logs tail /ecs/forge-prod-workers --follow
+   aws logs tail /ecs/schemaloom-prod-workers --follow
    ```
    You should see:
    ```
-   [forge.workers] Forge Worker runner started (service=all, poll_interval=1.0s)
-   [forge.workers] Relay published 1 event(s) to SQS
-   [forge.workers] Webhook consumer processed 1 message(s)
+   [schemaloom.workers] SchemaLoom Worker runner started (service=all, poll_interval=1.0s)
+   [schemaloom.workers] Relay published 1 event(s) to SQS
+   [schemaloom.workers] Webhook consumer processed 1 message(s)
    ```
 
 ---
@@ -345,7 +345,7 @@ aws logs tail /ecs/forge-prod-api --follow
 ## 5. Disaster Recovery & Operational Runbooks
 
 ### SQS Dead Letter Queue (DLQ) Redrive
-If webhooks fail repeatedly (HTTP 500 or timeout), they route to `forge-prod-events-dlq`:
+If webhooks fail repeatedly (HTTP 500 or timeout), they route to `schemaloom-prod-events-dlq`:
 ```bash
 # Check DLQ message count
 aws sqs get-queue-attributes \
@@ -362,8 +362,8 @@ aws sqs start-message-move-task \
 Scale API containers horizontally during load spikes:
 ```bash
 aws ecs update-service \
-  --cluster forge-prod-cluster \
-  --service forge-prod-api-service \
+  --cluster schemaloom-prod-cluster \
+  --service schemaloom-prod-api-service \
   --desired-count 5
 ```
 
@@ -372,8 +372,8 @@ To push new code without downtime:
 ```bash
 # Force new deployment pulling latest ECR image
 aws ecs update-service \
-  --cluster forge-prod-cluster \
-  --service forge-prod-api-service \
+  --cluster schemaloom-prod-cluster \
+  --service schemaloom-prod-api-service \
   --force-new-deployment
 ```
 

@@ -1,4 +1,4 @@
-name: Backend CI
+name: CI
 
 on:
   push:
@@ -7,16 +7,17 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  backend:
+    name: Backend Lint & Tests
     runs-on: ubuntu-latest
 
     services:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: forge_db
-          POSTGRES_USER: forge_user
-          POSTGRES_PASSWORD: forge_password
+          POSTGRES_DB: schemaloom_db
+          POSTGRES_USER: schemaloom_user
+          POSTGRES_PASSWORD: schemaloom_password
         ports:
           - 5432:5432
         options: >-
@@ -51,26 +52,48 @@ jobs:
 
       - name: Run Ruff Linter
         run: |
-          ruff check apps tests
-          ruff format --check apps tests
+          ruff check apps tests scripts
+          ruff format --check apps tests scripts
 
       - name: Run Django Migrations
         env:
           POSTGRES_HOST: localhost
-          POSTGRES_DB: forge_db
-          POSTGRES_USER: forge_user
-          POSTGRES_PASSWORD: forge_password
-          MONGO_URI: mongodb://localhost:27017/forge_test
+          POSTGRES_DB: schemaloom_db
+          POSTGRES_USER: schemaloom_user
+          POSTGRES_PASSWORD: schemaloom_password
+          MONGO_URI: mongodb://localhost:27017/schemaloom_test
         run: |
           python apps/api/manage.py migrate
 
       - name: Run Test Suites & Invariant Matrix
         env:
           POSTGRES_HOST: localhost
-          POSTGRES_DB: forge_db
-          POSTGRES_USER: forge_user
-          POSTGRES_PASSWORD: forge_password
-          MONGO_URI: mongodb://localhost:27017/forge_test
+          POSTGRES_DB: schemaloom_db
+          POSTGRES_USER: schemaloom_user
+          POSTGRES_PASSWORD: schemaloom_password
+          MONGO_URI: mongodb://localhost:27017/schemaloom_test
         run: |
           pytest -v
+
+  frontend:
+    name: Frontend Build & Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Build Workspaces
+        run: npm run build
+
+      - name: Run Frontend Tests
+        run: npm test --workspace=@schemaloom/schema-renderer
 

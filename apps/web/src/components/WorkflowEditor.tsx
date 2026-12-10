@@ -1,298 +1,527 @@
-import React, { useState } from "react";
-import { ObjectSchema, WorkflowDefinition, WorkflowTransition } from "@forge/schema-renderer";
+import React, { useEffect, useMemo, useState } from "react";
+import { ArrowRight, GitBranch, Lock, Plus, Save, ShieldAlert, Trash2, X } from "lucide-react";
+import { ObjectSchema, UserRole, WorkflowDefinition, WorkflowTransition } from "@schemaloom/schema-renderer";
+import { api } from "../api/client";
 import { MermaidRenderer } from "./MermaidRenderer";
 
 interface WorkflowEditorProps {
   schema: ObjectSchema;
-  onChange: (updated: ObjectSchema) => void;
-  onSave: () => Promise<void>;
-  isSaving?: boolean;
+  role: UserRole;
+  isDark?: boolean;
+  onSaved: (updated: ObjectSchema) => Promise<void> | void;
+}
+
+function formatStateLabel(state: string): string {
+  return (state || "draft")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function describeCondition(conditions?: Record<string, any>): string | null {
+  if (!conditions || Object.keys(conditions).length === 0) return null;
+  const ops: Array<[string, string]> = [
+    ["<=", "≤"],
+    [">=", "≥"],
+    ["<", "<"],
+    [">", ">"],
+    ["==", "="],
+    ["!=", "≠"],
+  ];
+  for (const [opKey, symbol] of ops) {
+    const pair = conditions[opKey];
+    if (Array.isArray(pair) && pair.length === 2) {
+      const varNode = pair[0];
+      const threshold = pair[1];
+      const fieldName = typeof varNode === "object" && varNode?.var ? String(varNode.var) : null;
+      if (fieldName) {
+        return `${formatStateLabel(fieldName)} ${symbol} ${String(threshold)}`;
+      }
+    }
+  }
+  return "Custom rule";
 }
 
 export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
   schema,
-  onChange,
-  onSave,
-  isSaving = false,
+  role,
+  isDark = false,
+  onSaved,
 }) => {
-  const workflow: WorkflowDefinition = schema.workflow || {
+  const initialWf: WorkflowDefinition = schema.workflow || {
     initial_state: "draft",
     states: ["draft"],
     transitions: [],
   };
 
-  const [showAddTransition, setShowAddTransition] = useState(false);
-  const [newTransition, setNewTransition] = useState<Partial<WorkflowTransition>>({
-    name: "",
-    from_state: workflow.initial_state,
-    to_state: "",
-    roles: ["editor", "admin"],
-  });
+  const [states, setStates] = useState<string[]>(initialWf.states || ["draft"]);
+  const [initialState, setInitialState] = useState<string>(initialWf.initial_state || "draft");
+  const [transitions, setTransitions] = useState<WorkflowTransition[]>(initialWf.transitions || []);
 
-  // Generate Mermaid stateDiagram-v2 dynamically
-  const generateMermaidChart = (): string => {
-    const lines: string[] = ["stateDiagram-v2"];
-    lines.push(`  [*] --> ${workflow.initial_state}`);
+  const [newStateInput, setNewStateInput] = useState("");
+  const [newRuleName, setNewRuleName] = useState("");
+  const [newFrom, setNewFrom] = useState(initialWf.initial_state || "draft");
+  const [newTo, setNewTo] = useState((initialWf.states || [])[1] || initialWf.initial_state || "draft");
+  const [newRoles, setNewRoles] = useState<UserRole[]>(["admin"]);
 
-    for (const t of workflow.transitions || []) {
-      lines.push(`  ${t.from_state} --> ${t.to_state}: ${t.name}`);
+  // Optional numeric/text condition builder
+  const [condField, setCondField] = useState<string>("");
+  const [condOp, setCondOp] = useState<"<=" | ">=" | "==">("<=");
+  const [condValue, setCondValue] = useState<string>("");
+
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const wf = schema.workflow || { initial_state: "draft", states: ["draft"], transitions: [] };
+    setStates(wf.states || ["draft"]);
+    setInitialState(wf.initial_state || "draft");
+    setTransitions(wf.transitions || []);
+    setNewFrom(wf.initial_state || "draft");
+    setNewTo((wf.states || [])[1] || wf.initial_state || "draft");
+    setIsDirty(false);
+    setSaveMessage(null);
+    setSaveError(null);
+  }, [schema]);
+
+  const canEdit = role === "admin";
+
+  const mermaidChart = useMemo(() => {
+    if (!states.length) return "flowchart LR\n  draft([Draft])";
+    const lines: string[] = ["flowchart LR"];
+    for (const st of states) {
+      const safeId = st.replace(/[^a-zA-Z0-9_]/g, "_");
+      const label = formatStateLabel(st);
+      if (st === initialState) {
+        lines.push(`  ${safeId}(["${label} (Start)"])`);
+      } else {
+        lines.push(`  ${safeId}["${label}"]`);
+      }
     }
-
+    for (const t of transitions) {
+      const fromId = (t.from_state || "").replace(/[^a-zA-Z0-9_]/g, "_");
+      const toId = (t.to_state || "").replace(/[^a-zA-Z0-9_]/g, "_");
+      const label = formatStateLabel(t.name);
+      if (fromId && toId) {
+        lines.push(`  ${fromId} -->|"${label}"| ${toId}`);
+      }
+    }
     return lines.join("\n");
+  }, [states, initialState, transitions]);
+
+  const handleAddStage = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = newStateInput
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (!raw || states.includes(raw)) return;
+    setStates((prev) => [...prev, raw]);
+    setNewStateInput("");
+    setIsDirty(true);
+  };
+
+  const handleRemoveStage = (st: string) => {
+    if (st === initialState || states.length <= 1) return;
+    setStates((prev) => prev.filter((s) => s !== st));
+    setTransitions((prev) => prev.filter((t) => t.from_state !== st && t.to_state !== st));
+    setIsDirty(true);
+  };
+
+  const toggleRole = (r: UserRole) => {
+    setNewRoles((prev) => (prev.includes(r) ? prev.filter((x) => x !== r) : [...prev, r]));
   };
 
   const handleAddTransition = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTransition.name || !newTransition.from_state || !newTransition.to_state) return;
+    const cleanName = newRuleName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    if (!cleanName || !newFrom || !newTo || newRoles.length === 0) return;
 
-    const transitionToAdd: WorkflowTransition = {
-      name: newTransition.name.toLowerCase().replace(/[^a-z0-9_]/g, "_"),
-      from_state: newTransition.from_state,
-      to_state: newTransition.to_state,
-      roles: newTransition.roles || ["editor", "admin"],
+    let conditions: Record<string, any> | undefined;
+    if (condField && condValue.trim() !== "") {
+      const fieldMeta = schema.fields.find((f) => f.name === condField);
+      const valParsed = fieldMeta?.type === "number" ? Number(condValue) : condValue.trim();
+      conditions = {
+        [condOp]: [{ var: condField }, valParsed],
+      };
+    }
+
+    const nextTransition: WorkflowTransition = {
+      name: cleanName,
+      from_state: newFrom,
+      to_state: newTo,
+      roles: newRoles,
+      ...(conditions ? { conditions } : {}),
     };
 
-    // Ensure to_state is included in states
-    const states = Array.from(new Set([...workflow.states, transitionToAdd.to_state]));
-
-    const updatedWorkflow: WorkflowDefinition = {
-      ...workflow,
-      states,
-      transitions: [...(workflow.transitions || []), transitionToAdd],
-    };
-
-    onChange({
-      ...schema,
-      workflow: updatedWorkflow,
-    });
-
-    setNewTransition({
-      name: "",
-      from_state: workflow.initial_state,
-      to_state: "",
-      roles: ["editor", "admin"],
-    });
-    setShowAddTransition(false);
+    setTransitions((prev) => [...prev, nextTransition]);
+    setNewRuleName("");
+    setCondField("");
+    setCondValue("");
+    setIsDirty(true);
   };
 
-  const removeTransition = (index: number) => {
-    const updated = (workflow.transitions || []).filter((_, i) => i !== index);
-    onChange({
-      ...schema,
-      workflow: { ...workflow, transitions: updated },
-    });
+  const handleRemoveTransition = (idx: number) => {
+    setTransitions((prev) => prev.filter((_, i) => i !== idx));
+    setIsDirty(true);
   };
+
+  const handleSaveWorkflow = async () => {
+    setIsSaving(true);
+    setSaveError(null);
+    setSaveMessage(null);
+    try {
+      await api.saveDraftSchema({
+        slug: schema.slug,
+        name: schema.name,
+        description: schema.description || "",
+        fields: schema.fields,
+        workflow: {
+          initial_state: initialState,
+          states,
+          transitions,
+        },
+        permissions: schema.permissions,
+      });
+      const published = await api.publishDraftSchema(schema.slug, true);
+      setIsDirty(false);
+      setSaveMessage("Approval workflow updated and live.");
+      await onSaved(published);
+    } catch (err: any) {
+      setSaveError(err?.message || "Failed to publish workflow changes.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const conditionFields = schema.fields.filter((f) => f.type === "number" || f.type === "text" || f.type === "enum");
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
-      {/* Visual State Diagram Section */}
-      <div
-        style={{
-          backgroundColor: "#ffffff",
-          padding: "1.25rem",
-          borderRadius: "8px",
-          border: "1px solid #e2e8f0",
-          display: "flex",
-          flexDirection: "column",
-          gap: "1rem",
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <div>
-            <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#0f172a" }}>
-              Live State Machine Diagram
-            </h3>
-            <span style={{ fontSize: "0.8rem", color: "#64748b" }}>
-              Interactive deterministic state graph rendered via Mermaid
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={isSaving}
-            style={{
-              padding: "0.5rem 1rem",
-              borderRadius: "6px",
-              border: "none",
-              backgroundColor: "#2563eb",
-              color: "#ffffff",
-              fontSize: "0.85rem",
-              fontWeight: 600,
-              cursor: isSaving ? "not-allowed" : "pointer",
-            }}
-          >
-            {isSaving ? "Saving..." : "Save Workflow"}
-          </button>
-        </div>
-
-        <MermaidRenderer chart={generateMermaidChart()} />
-      </div>
-
-      {/* Workflow Transitions List */}
-      <div
-        style={{
-          backgroundColor: "#ffffff",
-          padding: "1.25rem",
-          borderRadius: "8px",
-          border: "1px solid #e2e8f0",
-          display: "flex",
-          flexDirection: "column",
-          gap: "1rem",
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h4 style={{ fontSize: "0.95rem", fontWeight: 600, color: "#1e293b" }}>
-            Configured Transitions ({(workflow.transitions || []).length})
-          </h4>
-          <button
-            type="button"
-            onClick={() => setShowAddTransition(true)}
-            style={{
-              padding: "0.4rem 0.8rem",
-              borderRadius: "6px",
-              backgroundColor: "#f1f5f9",
-              border: "1px solid #cbd5e1",
-              fontSize: "0.8rem",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            + Add Transition
-          </button>
-        </div>
-
-        {(workflow.transitions || []).length === 0 ? (
-          <div style={{ padding: "2rem", textAlign: "center", color: "#94a3b8", fontSize: "0.85rem" }}>
-            No transitions defined. Add your first state transition to define lifecycle rules.
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-            {workflow.transitions.map((t, idx) => (
-              <div
-                key={idx}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "0.75rem 1rem",
-                  borderRadius: "6px",
-                  border: "1px solid #e2e8f0",
-                  backgroundColor: "#f8fafc",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                  <span style={{ fontWeight: 600, fontSize: "0.9rem", color: "#0f172a" }}>
-                    {t.name}
-                  </span>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem" }}>
-                    <span style={{ padding: "0.1rem 0.4rem", backgroundColor: "#e2e8f0", borderRadius: "4px" }}>
-                      {t.from_state}
-                    </span>
-                    <span>→</span>
-                    <span style={{ padding: "0.1rem 0.4rem", backgroundColor: "#dbeafe", color: "#1e40af", borderRadius: "4px", fontWeight: 600 }}>
-                      {t.to_state}
-                    </span>
-                  </div>
-                  <span style={{ fontSize: "0.75rem", color: "#64748b" }}>
-                    Roles: {(t.roles || []).join(", ")}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => removeTransition(idx)}
-                  style={{
-                    padding: "0.2rem 0.5rem",
-                    borderRadius: "4px",
-                    border: "1px solid #fecaca",
-                    backgroundColor: "#fff1f2",
-                    color: "#e11d48",
-                    fontSize: "0.75rem",
-                    cursor: "pointer",
-                  }}
-                >
-                  Delete
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Add Transition Modal */}
-      {showAddTransition && (
-        <div
-          style={{
-            backgroundColor: "#ffffff",
-            padding: "1.25rem",
-            borderRadius: "8px",
-            border: "1px solid #93c5fd",
-            boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.1)",
-          }}
-        >
-          <h4 style={{ fontSize: "0.95rem", fontWeight: 600, marginBottom: "1rem", color: "#1e3a8a" }}>
-            Add Workflow Transition
-          </h4>
-          <form onSubmit={handleAddTransition} style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "1rem" }}>
-            <div>
-              <label style={{ fontSize: "0.8rem", fontWeight: 600, display: "block", marginBottom: "0.25rem" }}>
-                Transition Name *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. approve"
-                value={newTransition.name}
-                onChange={(e) => setNewTransition({ ...newTransition, name: e.target.value })}
-                style={{ width: "100%", padding: "0.4rem 0.6rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
-              />
-            </div>
-            <div>
-              <label style={{ fontSize: "0.8rem", fontWeight: 600, display: "block", marginBottom: "0.25rem" }}>
-                From State *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. submitted"
-                value={newTransition.from_state}
-                onChange={(e) => setNewTransition({ ...newTransition, from_state: e.target.value })}
-                style={{ width: "100%", padding: "0.4rem 0.6rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
-              />
-            </div>
-            <div>
-              <label style={{ fontSize: "0.8rem", fontWeight: 600, display: "block", marginBottom: "0.25rem" }}>
-                To State *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. approved"
-                value={newTransition.to_state}
-                onChange={(e) => setNewTransition({ ...newTransition, to_state: e.target.value })}
-                style={{ width: "100%", padding: "0.4rem 0.6rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
-              />
-            </div>
-
-            <div style={{ gridColumn: "span 3", display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
-              <button
-                type="button"
-                onClick={() => setShowAddTransition(false)}
-                style={{ padding: "0.4rem 0.8rem", borderRadius: "4px", border: "1px solid #cbd5e1", background: "#ffffff" }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                style={{ padding: "0.4rem 1rem", borderRadius: "4px", border: "none", backgroundColor: "#2563eb", color: "#ffffff", fontWeight: 600 }}
-              >
-                Add Transition
-              </button>
-            </div>
-          </form>
+    <div className="space-y-5">
+      {!canEdit && (
+        <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-300">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span>
+            Viewing approval workflow as <strong>{role}</strong>. Switch to <strong>Admin</strong> in
+            the sidebar to add stages or rules.
+          </span>
         </div>
       )}
+
+      {/* Header Action Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">
+            <GitBranch className="h-4 w-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              {schema.name} Approval Flow
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Define stages, role permissions, and conditional checks between transitions.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {isDirty && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+              Unsaved changes
+            </span>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              disabled={!isDirty || isSaving}
+              onClick={handleSaveWorkflow}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>{isSaving ? "Publishing..." : "Save & Publish Flow"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {saveMessage && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+          {saveMessage}
+        </div>
+      )}
+      {saveError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+          {saveError}
+        </div>
+      )}
+
+      {/* Stages Strip */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Stages:
+            </span>
+            {states.map((st) => (
+              <span
+                key={st}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                  st === initialState
+                    ? "bg-indigo-600 text-white dark:bg-indigo-500"
+                    : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                <span>{formatStateLabel(st)}</span>
+                {st === initialState && (
+                  <span className="text-[10px] font-normal opacity-80">(Start)</span>
+                )}
+                {canEdit && st !== initialState && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveStage(st)}
+                    className="rounded-full p-0.5 opacity-70 hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10"
+                    title="Remove stage"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+
+          {canEdit && (
+            <form onSubmit={handleAddStage} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newStateInput}
+                onChange={(e) => setNewStateInput(e.target.value)}
+                placeholder="New stage (e.g. Paid)"
+                className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                disabled={!newStateInput.trim()}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Stage
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+
+      {/* Main Split: Transitions + Live Diagram */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left: Transition Rules */}
+        <div className="space-y-4 lg:col-span-5">
+          <div className="space-y-2.5">
+            {transitions.map((t, idx) => {
+              const condText = describeCondition(t.conditions);
+              return (
+                <div
+                  key={`${t.name}-${idx}`}
+                  className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                      <span>{formatStateLabel(t.name)}</span>
+                      <span className="font-normal text-slate-400">·</span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        {formatStateLabel(t.from_state)}
+                      </span>
+                      <ArrowRight className="h-3 w-3 text-indigo-500" />
+                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                        {formatStateLabel(t.to_state)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(t.roles || []).map((r) => (
+                        <span
+                          key={r}
+                          className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold capitalize text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        >
+                          {r}
+                        </span>
+                      ))}
+                      {condText && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                          <Lock className="h-2.5 w-2.5" />
+                          {condText}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTransition(idx)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
+                      title="Delete transition rule"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {canEdit && (
+            <form
+              onSubmit={handleAddTransition}
+              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/90"
+            >
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                Add Action Rule
+              </h4>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Action Button Label
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newRuleName}
+                  onChange={(e) => setNewRuleName(e.target.value)}
+                  placeholder="e.g. Mark as Paid, Escalate"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    From Stage
+                  </label>
+                  <select
+                    value={newFrom}
+                    onChange={(e) => setNewFrom(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                  >
+                    {states.map((s) => (
+                      <option key={s} value={s}>
+                        {formatStateLabel(s)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    To Stage
+                  </label>
+                  <select
+                    value={newTo}
+                    onChange={(e) => setNewTo(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                  >
+                    {states.map((s) => (
+                      <option key={s} value={s}>
+                        {formatStateLabel(s)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Allowed Roles
+                </span>
+                <div className="flex gap-2">
+                  {(["admin", "editor", "viewer"] as UserRole[]).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => toggleRole(r)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-semibold capitalize transition-colors ${
+                        newRoles.includes(r)
+                          ? "bg-indigo-600 text-white dark:bg-indigo-500"
+                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {conditionFields.length > 0 && (
+                <div>
+                  <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Optional Condition Rule
+                  </span>
+                  <div className="grid grid-cols-12 gap-1.5">
+                    <select
+                      value={condField}
+                      onChange={(e) => setCondField(e.target.value)}
+                      className="col-span-5 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                    >
+                      <option value="">No condition</option>
+                      {conditionFields.map((f) => (
+                        <option key={f.name} value={f.name}>
+                          {f.label || f.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={condOp}
+                      onChange={(e) => setCondOp(e.target.value as "<=" | ">=" | "==")}
+                      disabled={!condField}
+                      className="col-span-3 rounded-lg border border-slate-300 bg-white px-1.5 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                    >
+                      <option value="<=">&le;</option>
+                      <option value=">=">&ge;</option>
+                      <option value="==">=</option>
+                    </select>
+                    <input
+                      type="text"
+                      disabled={!condField}
+                      value={condValue}
+                      onChange={(e) => setCondValue(e.target.value)}
+                      placeholder="Value"
+                      className="col-span-4 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={!newRuleName.trim() || newRoles.length === 0}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-45 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Rule
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Right: Visual State Machine Diagram */}
+        <div className="lg:col-span-7">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+            <div className="mb-3 flex items-center justify-between">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Visual Approval Map
+              </h4>
+              <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                Live state transitions
+              </span>
+            </div>
+            <MermaidRenderer chart={mermaidChart} isDark={isDark} />
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
-

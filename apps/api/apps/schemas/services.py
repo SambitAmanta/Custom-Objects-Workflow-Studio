@@ -57,6 +57,23 @@ class SchemaRegistryService:
         ).sort("version", pymongo.DESCENDING)
         return list(cursor)
 
+    def list_latest_published(self) -> list[dict[str, Any]]:
+        """Lists the latest published schema version for each active object type."""
+        cursor = self.repo.aggregate(
+            self.COLLECTION,
+            [
+                {"$match": {"status": "published"}},
+                {"$sort": {"version": -1}},
+                {
+                    "$group": {
+                        "_id": "$slug",
+                        "doc": {"$first": "$$ROOT"},
+                    }
+                },
+            ],
+        )
+        return [item["doc"] for item in cursor]
+
     def save_draft(self, schema_data: dict[str, Any]) -> dict[str, Any]:
         """Validates and saves a draft schema definition."""
         slug = schema_data.get("slug")

@@ -167,7 +167,7 @@ resource "aws_ecs_task_definition" "api" {
         { name = "DATABASE_URL", valueFrom = aws_ssm_parameter.database_url.arn },
         { name = "MONGO_URI", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/MONGO_URI" },
         { name = "DJANGO_SECRET_KEY", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/DJANGO_SECRET_KEY" },
-        { name = "FORGE_SERVER_SECRET", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/FORGE_SERVER_SECRET" },
+        { name = "SCHEMALOOM_SERVER_SECRET", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/SCHEMALOOM_SERVER_SECRET" },
         { name = "JWT_SECRET_KEY", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/JWT_SECRET_KEY" }
       ]
 
@@ -232,7 +232,7 @@ resource "aws_ecs_task_definition" "workers" {
         { name = "DATABASE_URL", valueFrom = aws_ssm_parameter.database_url.arn },
         { name = "MONGO_URI", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/MONGO_URI" },
         { name = "DJANGO_SECRET_KEY", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/DJANGO_SECRET_KEY" },
-        { name = "FORGE_SERVER_SECRET", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/FORGE_SERVER_SECRET" },
+        { name = "SCHEMALOOM_SERVER_SECRET", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/SCHEMALOOM_SERVER_SECRET" },
         { name = "JWT_SECRET_KEY", valueFrom = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.app_name}/${var.environment}/JWT_SECRET_KEY" }
       ]
 

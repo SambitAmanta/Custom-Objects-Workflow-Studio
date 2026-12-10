@@ -81,8 +81,8 @@ const invoiceSchema: ObjectSchema = {
 };
 
 export const AdminCreate = () => (
-  <div style={{ maxWidth: "600px", padding: "2rem" }}>
-    <h3>Admin Role (Full Write Access)</h3>
+  <div className="max-w-xl p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">Admin Role (Full Write Access)</h3>
     <SchemaForm
       schema={invoiceSchema}
       role="admin"
@@ -92,8 +92,8 @@ export const AdminCreate = () => (
 );
 
 export const EditorEdit = () => (
-  <div style={{ maxWidth: "600px", padding: "2rem" }}>
-    <h3>Editor Role (Tax ID Masked)</h3>
+  <div className="max-w-xl p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">Editor Role (Tax ID Masked)</h3>
     <SchemaForm
       schema={invoiceSchema}
       role="editor"
@@ -111,8 +111,8 @@ export const EditorEdit = () => (
 );
 
 export const ViewerReadOnly = () => (
-  <div style={{ maxWidth: "600px", padding: "2rem" }}>
-    <h3>Viewer Role (Tax ID Hidden, Amount Read-Only)</h3>
+  <div className="max-w-xl p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">Viewer Role (Tax ID Hidden, Amount Read-Only)</h3>
     <SchemaForm
       schema={invoiceSchema}
       role="viewer"

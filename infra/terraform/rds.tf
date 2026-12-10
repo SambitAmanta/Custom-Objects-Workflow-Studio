@@ -23,8 +23,8 @@ resource "aws_db_instance" "postgres" {
   max_allocated_storage = 100
   storage_type      = "gp3"
 
-  db_name  = "forge_db"
-  username = "forge_admin"
+  db_name  = "schemaloom_db"
+  username = "schemaloom_admin"
   password = random_password.db_password.result
 
   db_subnet_group_name   = aws_db_subnet_group.main.name

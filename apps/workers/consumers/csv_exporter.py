@@ -33,7 +33,7 @@ class CSVStreamingExporter(BaseSQSConsumer):
             queue_url=queue_url,
         )
         self.bucket_name = bucket_name or getattr(
-            settings, "S3_EXPORT_BUCKET_NAME", "forge-exports"
+            settings, "S3_EXPORT_BUCKET_NAME", "schemaloom-exports"
         )
 
         if s3_client is not None:

@@ -50,20 +50,7 @@ def list_or_create_types(request):
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     # GET: return list of latest published types
-    cursor = service.repo.aggregate(
-        service.COLLECTION,
-        [
-            {"$match": {"status": "published"}},
-            {"$sort": {"version": -1}},
-            {
-                "$group": {
-                    "_id": "$slug",
-                    "doc": {"$first": "$$ROOT"},
-                }
-            },
-        ],
-    )
-    types = [_serialize_doc(item["doc"]) for item in cursor]
+    types = [_serialize_doc(doc) for doc in service.list_latest_published()]
     return Response({"types": types})
 
 

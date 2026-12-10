@@ -1,7 +1,7 @@
 {
   "explainVersion": "1",
   "queryPlanner": {
-    "namespace": "forge_tenant_data.records",
+    "namespace": "schemaloom_tenant_data.records",
     "indexFilterSet": false,
     "parsedQuery": {
       "$and": [
@@ -147,10 +147,10 @@
         "$gte": 100
       }
     },
-    "$db": "forge_tenant_data"
+    "$db": "schemaloom_tenant_data"
   },
   "serverInfo": {
-    "host": "forge-mongo",
+    "host": "schemaloom-mongo",
     "port": 27017,
     "version": "7.0.5"
   },

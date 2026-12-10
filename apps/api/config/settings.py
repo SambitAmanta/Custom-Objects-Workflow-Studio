@@ -1,11 +1,19 @@
 import os
+import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BASE_DIR.parent.parent
+
+# Load .env during local server/worker execution without polluting pytest runs
+if "pytest" not in sys.modules and not os.getenv("PYTEST_CURRENT_TEST"):
+    load_dotenv(REPO_ROOT / ".env", override=False)
 
 SECRET_KEY = os.getenv(
     "DJANGO_SECRET_KEY",
-    "django-insecure-forge-platform-key-dev-only-change-in-production-1234567890",
+    "django-insecure-schemaloom-platform-key-dev-only-change-in-production-1234567890",
 )
 
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() in ("true", "1", "yes")
@@ -20,13 +28,14 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
-    # Forge applications
+    # SchemaLoom applications
     "apps.authentication.apps.AuthenticationConfig",
     "apps.schemas.apps.SchemasConfig",
     "apps.records.apps.RecordsConfig",
     "apps.workflows.apps.WorkflowsConfig",
     "apps.outbox.apps.OutboxConfig",
     "apps.webhooks.apps.WebhooksConfig",
+    "apps.copilot.apps.CopilotConfig",
 ]
 
 MIDDLEWARE = [
@@ -37,7 +46,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    # Forge Core Middlewares
+    # SchemaLoom Core Middlewares
     "core.middleware.RequestIDMiddleware",
     "core.middleware.TenantContextMiddleware",
     "core.middleware.StructuredLoggingMiddleware",
@@ -77,9 +86,9 @@ else:
         DATABASES = {
             "default": {
                 "ENGINE": "django.db.backends.postgresql",
-                "NAME": os.getenv("POSTGRES_DB", "forge_db"),
-                "USER": os.getenv("POSTGRES_USER", "forge_user"),
-                "PASSWORD": os.getenv("POSTGRES_PASSWORD", "forge_password"),
+                "NAME": os.getenv("POSTGRES_DB", "schemaloom_db"),
+                "USER": os.getenv("POSTGRES_USER", "schemaloom_user"),
+                "PASSWORD": os.getenv("POSTGRES_PASSWORD", "schemaloom_password"),
                 "HOST": PG_HOST,
                 "PORT": os.getenv("POSTGRES_PORT", "5432"),
             }
@@ -112,7 +121,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # REST Framework Configuration
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "apps.authentication.authentication.ForgeJWTAuthentication",
+        "apps.authentication.authentication.SchemaLoomJWTAuthentication",
         "apps.authentication.authentication.ApiKeyAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
@@ -123,22 +132,45 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_THROTTLE_RATES": {
         "tenant": os.getenv("THROTTLE_RATE_TENANT", "300/min"),
+        "demo_sandbox": os.getenv("THROTTLE_RATE_DEMO_SANDBOX", "10/hour"),
     },
     "UNAUTHENTICATED_USER": None,
 }
 
+# Cache & Redis Configuration
+REDIS_URL = os.getenv("REDIS_URL")
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "schemaloom-default-cache",
+        }
+    }
+
 # MongoDB Persistence Configuration
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/?replicaSet=rs0")
-MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "forge_tenant_data")
+MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "schemaloom_tenant_data")
+
+# Embedded Schema & Workflow Copilot (Google GenAI SDK + LangGraph)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+COPILOT_RATE_LIMIT_PER_HOUR = int(os.getenv("COPILOT_RATE_LIMIT_PER_HOUR", "20"))
 
 # Core Security Secrets
-FORGE_SERVER_SECRET = os.getenv(
-    "FORGE_SERVER_SECRET",
+SCHEMALOOM_SERVER_SECRET = os.getenv(
+    "SCHEMALOOM_SERVER_SECRET",
     "c8f0e5b7a1d34f9a8e2b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f",
 )
 JWT_SECRET_KEY = os.getenv(
     "JWT_SECRET_KEY",
-    "jwt-signing-secret-key-32-chars-long-minimum-secure-forge-key",
+    "jwt-signing-secret-key-32-chars-long-minimum-secure-schemaloom-key",
 )
 JWT_ALGORITHM = "HS256"
 JWT_ACCESS_TOKEN_LIFETIME_SECONDS = int(os.getenv("JWT_LIFETIME_SECONDS", "900"))  # 15 min
@@ -149,9 +181,9 @@ AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "test")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "test")
 AWS_ENDPOINT_URL = os.getenv("AWS_ENDPOINT_URL", "http://localhost:4566")
 SQS_OUTBOX_QUEUE_URL = os.getenv(
-    "SQS_OUTBOX_QUEUE_URL", "http://localhost:4566/000000000000/forge-events"
+    "SQS_OUTBOX_QUEUE_URL", "http://localhost:4566/000000000000/schemaloom-events"
 )
 SQS_DLQ_QUEUE_URL = os.getenv(
-    "SQS_DLQ_QUEUE_URL", "http://localhost:4566/000000000000/forge-events-dlq"
+    "SQS_DLQ_QUEUE_URL", "http://localhost:4566/000000000000/schemaloom-events-dlq"
 )
-S3_EXPORT_BUCKET_NAME = os.getenv("S3_EXPORT_BUCKET_NAME", "forge-exports")
+S3_EXPORT_BUCKET_NAME = os.getenv("S3_EXPORT_BUCKET_NAME", "schemaloom-exports")

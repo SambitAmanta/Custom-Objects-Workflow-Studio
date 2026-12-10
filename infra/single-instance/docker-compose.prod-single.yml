@@ -7,7 +7,7 @@ version: '3.8'
 services:
   caddy:
     image: caddy:2-alpine
-    container_name: forge-caddy
+    container_name: schemaloom-caddy
     restart: unless-stopped
     ports:
       - "80:80"
@@ -25,16 +25,16 @@ services:
 
   postgres:
     image: postgres:16-alpine
-    container_name: forge-postgres
+    container_name: schemaloom-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-forge_db}
+      POSTGRES_DB: ${POSTGRES_DB:-schemaloom_db}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Database password required}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-forge_db}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-schemaloom_db}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -43,14 +43,14 @@ services:
     build:
       context: ../..
       dockerfile: apps/api/Dockerfile
-    container_name: forge-api
+    container_name: schemaloom-api
     restart: unless-stopped
     environment:
       - DJANGO_SETTINGS_MODULE=config.settings
       - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?Django secret key required}
-      - FORGE_SERVER_SECRET=${FORGE_SERVER_SECRET:?Server secret required}
+      - SCHEMALOOM_SERVER_SECRET=${SCHEMALOOM_SERVER_SECRET:?Server secret required}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT secret key required}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-forge_db}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-schemaloom_db}
       - MONGO_URI=${MONGO_URI:?MongoDB Atlas connection URI required}
       - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
       - AWS_REGION=${AWS_REGION:-us-east-1}
@@ -70,13 +70,13 @@ services:
     build:
       context: ../..
       dockerfile: apps/workers/Dockerfile
-    container_name: forge-workers
+    container_name: schemaloom-workers
     restart: unless-stopped
     environment:
       - DJANGO_SETTINGS_MODULE=config.settings
       - DJANGO_SECRET_KEY=${DJANGO_SECRET_KEY:?Django secret key required}
-      - FORGE_SERVER_SECRET=${FORGE_SERVER_SECRET:?Server secret required}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-forge_db}
+      - SCHEMALOOM_SERVER_SECRET=${SCHEMALOOM_SERVER_SECRET:?Server secret required}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-schemaloom_db}
       - MONGO_URI=${MONGO_URI:?MongoDB Atlas connection URI required}
       - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
       - AWS_REGION=${AWS_REGION:-us-east-1}

@@ -1,392 +1,633 @@
-import React, { useState } from "react";
-import { FieldDefinition, ObjectSchema } from "@forge/schema-renderer";
+import React, { useEffect, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Calendar,
+  Eye,
+  Hash,
+  KeyRound,
+  Link2,
+  List,
+  Lock,
+  Plus,
+  Save,
+  ShieldAlert,
+  Tags,
+  ToggleLeft,
+  Trash2,
+  Type,
+} from "lucide-react";
+import {
+  FieldDefinition,
+  FieldPermission,
+  FieldType,
+  ObjectSchema,
+  SchemaForm,
+  UserRole,
+} from "@schemaloom/schema-renderer";
+import { api } from "../api/client";
 
 interface SchemaEditorProps {
   schema: ObjectSchema;
-  onChange: (updated: ObjectSchema) => void;
-  onSaveDraft: () => Promise<void>;
-  onPublish: (allowBreaking: boolean) => Promise<void>;
-  isSaving?: boolean;
+  role: UserRole;
+  onSaved: (updated: ObjectSchema) => Promise<void> | void;
 }
 
-export const SchemaEditor: React.FC<SchemaEditorProps> = ({
-  schema,
-  onChange,
-  onSaveDraft,
-  onPublish,
-  isSaving = false,
-}) => {
-  const [showAddField, setShowAddField] = useState(false);
-  const [newField, setNewField] = useState<Partial<FieldDefinition>>({
-    name: "",
-    label: "",
-    type: "text",
-    required: false,
-    unique: false,
-  });
+const FIELD_TYPE_META: Record<FieldType, { label: string; icon: React.ReactNode }> = {
+  text: { label: "Text", icon: <Type className="h-4 w-4" /> },
+  number: { label: "Number", icon: <Hash className="h-4 w-4" /> },
+  boolean: { label: "Yes / No", icon: <ToggleLeft className="h-4 w-4" /> },
+  date: { label: "Date", icon: <Calendar className="h-4 w-4" /> },
+  enum: { label: "Dropdown", icon: <List className="h-4 w-4" /> },
+  reference: { label: "Link", icon: <Link2 className="h-4 w-4" /> },
+  list: { label: "Tag List", icon: <Tags className="h-4 w-4" /> },
+};
 
-  // Reorder fields using Up / Down buttons
-  const moveField = (index: number, direction: "up" | "down") => {
-    const fields = [...schema.fields];
-    const targetIndex = direction === "up" ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= fields.length) return;
+type PrivacyPreset = "standard" | "protected" | "admin_only";
 
-    const temp = fields[index];
-    fields[index] = fields[targetIndex];
-    fields[targetIndex] = temp;
+function slugifyFieldKey(label: string): string {
+  const cleaned = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!cleaned) return "custom_field";
+  return /^[a-z]/.test(cleaned) ? cleaned.slice(0, 48) : `f_${cleaned}`.slice(0, 48);
+}
 
-    onChange({ ...schema, fields });
+function buildRulePills(field: FieldDefinition): string[] {
+  const pills: string[] = [];
+  if (field.required) pills.push("Required");
+  if (field.unique) pills.push("Unique");
+  const r = field.validation_rules || {};
+  if (r.minimum !== undefined) pills.push(`Min: ${r.minimum}`);
+  if (r.maximum !== undefined) pills.push(`Max: ${r.maximum}`);
+  if (r.min_length !== undefined) pills.push(`Min len: ${r.min_length}`);
+  if (r.max_length !== undefined) pills.push(`Max len: ${r.max_length}`);
+  if (r.pattern) pills.push("Pattern");
+  if (field.options && field.options.length > 0) {
+    pills.push(`${field.options.length} choices`);
+  }
+  return pills;
+}
+
+export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSaved }) => {
+  const [fields, setFields] = useState<FieldDefinition[]>(schema.fields || []);
+  const [permissionsMap, setPermissionsMap] = useState<
+    Record<string, Record<string, FieldPermission>>
+  >(schema.permissions?.field_permissions || {});
+  const [rightPanelMode, setRightPanelMode] = useState<"builder" | "preview">("builder");
+
+  // Add Field form state
+  const [newLabel, setNewLabel] = useState("");
+  const [newType, setNewType] = useState<FieldType>("text");
+  const [newRequired, setNewRequired] = useState(false);
+  const [newUnique, setNewUnique] = useState(false);
+  const [newOptions, setNewOptions] = useState("");
+  const [newMin, setNewMin] = useState("");
+  const [newMax, setNewMax] = useState("");
+  const [newMinLen, setNewMinLen] = useState("");
+  const [newMaxLen, setNewMaxLen] = useState("");
+  const [newPatternPreset, setNewPatternPreset] = useState<"none" | "email" | "code">("none");
+  const [privacyPreset, setPrivacyPreset] = useState<PrivacyPreset>("standard");
+
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFields(schema.fields || []);
+    setPermissionsMap(schema.permissions?.field_permissions || {});
+    setIsDirty(false);
+    setSaveMessage(null);
+    setSaveError(null);
+  }, [schema]);
+
+  const canEdit = role === "admin";
+
+  const previewSchema: ObjectSchema = {
+    ...schema,
+    fields,
+    permissions: {
+      ...schema.permissions,
+      field_permissions: permissionsMap,
+    },
   };
 
-  const removeField = (index: number) => {
-    const fields = schema.fields.filter((_, i) => i !== index);
-    onChange({ ...schema, fields });
+  const moveField = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= fields.length) return;
+    const copy = [...fields];
+    const [removed] = copy.splice(idx, 1);
+    copy.splice(target, 0, removed);
+    setFields(copy);
+    setIsDirty(true);
+  };
+
+  const removeField = (idx: number) => {
+    const removed = fields[idx];
+    setFields((prev) => prev.filter((_, i) => i !== idx));
+    if (removed) {
+      setPermissionsMap((prev) => {
+        const copy = { ...prev };
+        delete copy[removed.name];
+        return copy;
+      });
+    }
+    setIsDirty(true);
   };
 
   const handleAddField = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newField.name) return;
+    const labelClean = newLabel.trim();
+    if (!labelClean) return;
 
-    const formattedName = newField.name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
-    const fieldToAdd: FieldDefinition = {
-      name: formattedName,
-      label: newField.label || newField.name,
-      type: newField.type || "text",
-      required: Boolean(newField.required),
-      unique: Boolean(newField.unique),
-      options: newField.type === "enum" ? newField.options || [] : undefined,
-      validation_rules: newField.validation_rules,
+    let keyCandidate = slugifyFieldKey(labelClean);
+    let suffix = 2;
+    while (fields.some((f) => f.name === keyCandidate)) {
+      keyCandidate = `${slugifyFieldKey(labelClean)}_${suffix}`;
+      suffix += 1;
+    }
+
+    const validation_rules: FieldDefinition["validation_rules"] = {};
+    if (newType === "number") {
+      if (newMin !== "" && !Number.isNaN(Number(newMin))) validation_rules.minimum = Number(newMin);
+      if (newMax !== "" && !Number.isNaN(Number(newMax))) validation_rules.maximum = Number(newMax);
+    }
+    if (newType === "text") {
+      if (newMinLen !== "" && !Number.isNaN(Number(newMinLen))) {
+        validation_rules.min_length = Number(newMinLen);
+      }
+      if (newMaxLen !== "" && !Number.isNaN(Number(newMaxLen))) {
+        validation_rules.max_length = Number(newMaxLen);
+      }
+      if (newPatternPreset === "email") {
+        validation_rules.pattern = "^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\\.[a-zA-Z0-9-.]+$";
+      } else if (newPatternPreset === "code") {
+        validation_rules.pattern = "^[A-Z0-9-]+$";
+      }
+    }
+
+    const fieldDef: FieldDefinition = {
+      name: keyCandidate,
+      label: labelClean,
+      type: newType,
+      required: newRequired,
+      unique: newUnique,
+      ...(Object.keys(validation_rules).length > 0 ? { validation_rules } : {}),
     };
 
-    onChange({
-      ...schema,
-      fields: [...schema.fields, fieldToAdd],
-    });
+    if (newType === "enum") {
+      const parsedOpts = newOptions
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      fieldDef.options = parsedOpts.length > 0 ? parsedOpts : ["Option A", "Option B"];
+    }
+    if (newType === "list") {
+      fieldDef.item_type = "text";
+    }
 
-    setNewField({
-      name: "",
-      label: "",
-      type: "text",
-      required: false,
-      unique: false,
-    });
-    setShowAddField(false);
+    setFields((prev) => [...prev, fieldDef]);
+
+    if (privacyPreset === "protected") {
+      setPermissionsMap((prev) => ({
+        ...prev,
+        [keyCandidate]: { admin: "write", editor: "masked", viewer: "hidden" },
+      }));
+    } else if (privacyPreset === "admin_only") {
+      setPermissionsMap((prev) => ({
+        ...prev,
+        [keyCandidate]: { admin: "write", editor: "hidden", viewer: "hidden" },
+      }));
+    }
+
+    // Reset inputs
+    setNewLabel("");
+    setNewType("text");
+    setNewRequired(false);
+    setNewUnique(false);
+    setNewOptions("");
+    setNewMin("");
+    setNewMax("");
+    setNewMinLen("");
+    setNewMaxLen("");
+    setNewPatternPreset("none");
+    setPrivacyPreset("standard");
+    setIsDirty(true);
+  };
+
+  const handleSaveAndPublish = async () => {
+    setIsSaving(true);
+    setSaveError(null);
+    setSaveMessage(null);
+    try {
+      await api.saveDraftSchema({
+        slug: schema.slug,
+        name: schema.name,
+        description: schema.description || "",
+        fields,
+        workflow: schema.workflow,
+        permissions: {
+          ...schema.permissions,
+          field_permissions: permissionsMap,
+        },
+      });
+      const published = await api.publishDraftSchema(schema.slug, true);
+      setIsDirty(false);
+      setSaveMessage("All field changes are saved and live.");
+      await onSaved(published);
+    } catch (err: any) {
+      setSaveError(err?.message || "Could not save and publish field changes.");
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
-      {/* Schema Header Information */}
-      <div
-        style={{
-          backgroundColor: "#ffffff",
-          padding: "1.25rem",
-          borderRadius: "8px",
-          border: "1px solid #e2e8f0",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          flexWrap: "wrap",
-          gap: "1rem",
-        }}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <h2 style={{ fontSize: "1.25rem", fontWeight: 700, color: "#0f172a" }}>
-              {schema.name || schema.slug}
-            </h2>
-            <span
-              style={{
-                fontSize: "0.75rem",
-                padding: "0.2rem 0.5rem",
-                borderRadius: "9999px",
-                backgroundColor: schema.status === "published" ? "#dcfce7" : "#fef3c7",
-                color: schema.status === "published" ? "#166534" : "#92400e",
-                fontWeight: 600,
-              }}
-            >
-              {schema.status === "published" ? `v${schema.version || 1} Published` : "Draft"}
-            </span>
-          </div>
-          <span style={{ fontSize: "0.85rem", color: "#64748b" }}>
-            Slug: <code style={{ backgroundColor: "#f1f5f9", padding: "0.1rem 0.3rem", borderRadius: "4px" }}>{schema.slug}</code>
+    <div className="space-y-5">
+      {!canEdit && (
+        <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs font-medium text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-300">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span>
+            You are previewing as <strong>{role}</strong>. Switch to <strong>Admin</strong> in the
+            left sidebar to modify fields or privacy rules.
           </span>
         </div>
+      )}
 
-        <div style={{ display: "flex", gap: "0.75rem" }}>
-          <button
-            type="button"
-            onClick={onSaveDraft}
-            disabled={isSaving}
-            style={{
-              padding: "0.5rem 1rem",
-              borderRadius: "6px",
-              border: "1px solid #cbd5e1",
-              backgroundColor: "#ffffff",
-              fontSize: "0.875rem",
-              fontWeight: 500,
-              cursor: isSaving ? "not-allowed" : "pointer",
-            }}
-          >
-            Save Draft
-          </button>
-          <button
-            type="button"
-            onClick={() => onPublish(false)}
-            disabled={isSaving}
-            style={{
-              padding: "0.5rem 1.25rem",
-              borderRadius: "6px",
-              border: "none",
-              backgroundColor: "#2563eb",
-              color: "#ffffff",
-              fontSize: "0.875rem",
-              fontWeight: 600,
-              cursor: isSaving ? "not-allowed" : "pointer",
-            }}
-          >
-            {isSaving ? "Publishing..." : "Publish Immutable Version"}
-          </button>
+      {/* Header Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            {schema.name} Fields ({fields.length})
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Reorder columns, add validations, or control which roles can see sensitive fields.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {isDirty && (
+            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+              Unsaved changes
+            </span>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              disabled={!isDirty || isSaving || fields.length === 0}
+              onClick={handleSaveAndPublish}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+            >
+              <Save className="h-3.5 w-3.5" />
+              <span>{isSaving ? "Publishing..." : "Save & Publish Changes"}</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Field Definitions List */}
-      <div
-        style={{
-          backgroundColor: "#ffffff",
-          padding: "1.25rem",
-          borderRadius: "8px",
-          border: "1px solid #e2e8f0",
-          display: "flex",
-          flexDirection: "column",
-          gap: "1rem",
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <h3 style={{ fontSize: "1rem", fontWeight: 600, color: "#1e293b" }}>
-            Field Definitions ({schema.fields.length})
-          </h3>
-          <button
-            type="button"
-            onClick={() => setShowAddField(true)}
-            style={{
-              padding: "0.4rem 0.85rem",
-              borderRadius: "6px",
-              backgroundColor: "#f1f5f9",
-              border: "1px solid #cbd5e1",
-              fontSize: "0.8rem",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            + Add Field
-          </button>
+      {saveMessage && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+          {saveMessage}
         </div>
+      )}
+      {saveError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+          {saveError}
+        </div>
+      )}
 
-        {schema.fields.length === 0 ? (
-          <div style={{ padding: "2rem", textAlign: "center", color: "#94a3b8", fontSize: "0.9rem" }}>
-            No fields defined yet. Click "+ Add Field" to create your first field.
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-            {schema.fields.map((field, idx) => (
+      {/* Two-Column Designer Layout */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left: Configured Fields List */}
+        <div className="space-y-2.5 lg:col-span-7">
+          {fields.map((field, idx) => {
+            const meta = FIELD_TYPE_META[field.type] || FIELD_TYPE_META.text;
+            const rulePills = buildRulePills(field);
+            const perm = permissionsMap[field.name] || {};
+            const editorPerm = perm.editor || "write";
+            const viewerPerm = perm.viewer || "read";
+
+            return (
               <div
                 key={field.name}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "0.75rem 1rem",
-                  borderRadius: "6px",
-                  border: "1px solid #e2e8f0",
-                  backgroundColor: "#f8fafc",
-                }}
+                className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/90 dark:hover:border-slate-700"
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                  {/* Up / Down Reorder Buttons */}
-                  <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveField(idx, "up")}
-                      title="Move Up"
-                      style={{
-                        padding: "2px 6px",
-                        fontSize: "0.65rem",
-                        borderRadius: "3px",
-                        border: "1px solid #cbd5e1",
-                        backgroundColor: idx === 0 ? "#f1f5f9" : "#ffffff",
-                        cursor: idx === 0 ? "not-allowed" : "pointer",
-                      }}
-                    >
-                      ▲
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === schema.fields.length - 1}
-                      onClick={() => moveField(idx, "down")}
-                      title="Move Down"
-                      style={{
-                        padding: "2px 6px",
-                        fontSize: "0.65rem",
-                        borderRadius: "3px",
-                        border: "1px solid #cbd5e1",
-                        backgroundColor: idx === schema.fields.length - 1 ? "#f1f5f9" : "#ffffff",
-                        cursor: idx === schema.fields.length - 1 ? "not-allowed" : "pointer",
-                      }}
-                    >
-                      ▼
-                    </button>
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">
+                    {meta.icon}
                   </div>
-
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                      <span style={{ fontWeight: 600, fontSize: "0.9rem", color: "#0f172a" }}>
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-slate-900 dark:text-white">
                         {field.label || field.name}
                       </span>
-                      <code style={{ fontSize: "0.75rem", color: "#64748b" }}>({field.name})</code>
-                      <span
-                        style={{
-                          fontSize: "0.7rem",
-                          padding: "0.1rem 0.4rem",
-                          borderRadius: "4px",
-                          backgroundColor: "#e2e8f0",
-                          color: "#334155",
-                          fontWeight: 500,
-                        }}
-                      >
-                        {field.type}
+                      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {meta.label}
                       </span>
-                      {field.required && (
-                        <span style={{ fontSize: "0.7rem", color: "#dc2626", fontWeight: 600 }}>
-                          Required
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {rulePills.map((pill) => (
+                        <span
+                          key={pill}
+                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                            pill === "Required"
+                              ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                              : pill === "Unique"
+                                ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                                : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                          }`}
+                        >
+                          {pill === "Unique" && <KeyRound className="h-2.5 w-2.5" />}
+                          {pill}
                         </span>
-                      )}
-                      {field.unique && (
-                        <span style={{ fontSize: "0.7rem", color: "#2563eb", fontWeight: 600 }}>
-                          Unique
+                      ))}
+
+                      {(editorPerm !== "write" || viewerPerm !== "read") && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                          <Lock className="h-2.5 w-2.5" />
+                          {viewerPerm === "hidden"
+                            ? "Hidden from Viewer"
+                            : `Viewer: ${viewerPerm}`}
+                          {editorPerm === "masked" ? " · Masked for Editor" : ""}
                         </span>
                       )}
                     </div>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => removeField(idx)}
-                  style={{
-                    padding: "0.25rem 0.5rem",
-                    borderRadius: "4px",
-                    border: "1px solid #fecaca",
-                    backgroundColor: "#fff1f2",
-                    color: "#e11d48",
-                    fontSize: "0.75rem",
-                    cursor: "pointer",
-                  }}
-                >
-                  Delete
-                </button>
+                {canEdit && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveField(idx, -1)}
+                      title="Move up"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === fields.length - 1}
+                      onClick={() => moveField(idx, 1)}
+                      title="Move down"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeField(idx)}
+                      title="Remove field"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/15 dark:hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-        )}
-      </div>
+            );
+          })}
+        </div>
 
-      {/* Add Field Modal / Form */}
-      {showAddField && (
-        <div
-          style={{
-            backgroundColor: "#ffffff",
-            padding: "1.5rem",
-            borderRadius: "8px",
-            border: "1px solid #93c5fd",
-            boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.1)",
-          }}
-        >
-          <h4 style={{ fontSize: "1rem", fontWeight: 600, marginBottom: "1rem", color: "#1e3a8a" }}>
-            Add New Field
-          </h4>
-          <form onSubmit={handleAddField} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
-            <div>
-              <label style={{ fontSize: "0.8rem", fontWeight: 600, display: "block", marginBottom: "0.25rem" }}>
-                Field Name (ID) *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. invoice_total"
-                value={newField.name}
-                onChange={(e) => setNewField({ ...newField, name: e.target.value })}
-                style={{ width: "100%", padding: "0.4rem 0.6rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
-              />
-            </div>
-            <div>
-              <label style={{ fontSize: "0.8rem", fontWeight: 600, display: "block", marginBottom: "0.25rem" }}>
-                Display Label
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Invoice Total"
-                value={newField.label}
-                onChange={(e) => setNewField({ ...newField, label: e.target.value })}
-                style={{ width: "100%", padding: "0.4rem 0.6rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
-              />
-            </div>
-            <div>
-              <label style={{ fontSize: "0.8rem", fontWeight: 600, display: "block", marginBottom: "0.25rem" }}>
-                Field Type
-              </label>
-              <select
-                value={newField.type}
-                onChange={(e) => setNewField({ ...newField, type: e.target.value as any })}
-                style={{ width: "100%", padding: "0.4rem 0.6rem", borderRadius: "4px", border: "1px solid #cbd5e1" }}
-              >
-                <option value="text">Text</option>
-                <option value="number">Number</option>
-                <option value="boolean">Boolean</option>
-                <option value="date">Date & Time</option>
-                <option value="enum">Enum (Select)</option>
-                <option value="reference">Reference (Foreign Key)</option>
-                <option value="list">List (Array)</option>
-              </select>
-            </div>
-            <div style={{ display: "flex", gap: "1.5rem", alignItems: "center", paddingTop: "1.2rem" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.85rem", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(newField.required)}
-                  onChange={(e) => setNewField({ ...newField, required: e.target.checked })}
-                />
-                Required
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.85rem", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(newField.unique)}
-                  onChange={(e) => setNewField({ ...newField, unique: e.target.checked })}
-                />
-                Unique Constraint
-              </label>
-            </div>
-
-            <div style={{ gridColumn: "span 2", display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+        {/* Right: Field Designer / Live Form Preview */}
+        <div className="lg:col-span-5">
+          <div className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+            <div className="flex border-b border-slate-200 p-1.5 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setShowAddField(false)}
-                style={{ padding: "0.4rem 0.8rem", borderRadius: "4px", border: "1px solid #cbd5e1", background: "#ffffff" }}
+                onClick={() => setRightPanelMode("builder")}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
+                  rightPanelMode === "builder"
+                    ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
               >
-                Cancel
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Custom Field</span>
               </button>
               <button
-                type="submit"
-                style={{ padding: "0.4rem 1rem", borderRadius: "4px", border: "none", backgroundColor: "#2563eb", color: "#ffffff", fontWeight: 600 }}
+                type="button"
+                onClick={() => setRightPanelMode("preview")}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
+                  rightPanelMode === "preview"
+                    ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
               >
-                Save Field
+                <Eye className="h-3.5 w-3.5" />
+                <span>Live Form Preview</span>
               </button>
             </div>
-          </form>
+
+            <div className="p-4">
+              {rightPanelMode === "preview" ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Live preview showing how <strong>{role}</strong> users see this form:
+                  </p>
+                  <SchemaForm
+                    schema={previewSchema}
+                    role={role}
+                    onSubmit={async () => {}}
+                    submitLabel="Test Validations"
+                  />
+                </div>
+              ) : (
+                <form onSubmit={handleAddField} className="space-y-3.5">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Field Label
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      disabled={!canEdit}
+                      value={newLabel}
+                      onChange={(e) => setNewLabel(e.target.value)}
+                      placeholder="e.g. Department, Cost Center, Priority"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Field Type
+                    </label>
+                    <select
+                      disabled={!canEdit}
+                      value={newType}
+                      onChange={(e) => setNewType(e.target.value as FieldType)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                    >
+                      <option value="text">Text</option>
+                      <option value="number">Number</option>
+                      <option value="enum">Dropdown Choices</option>
+                      <option value="date">Date</option>
+                      <option value="boolean">Yes / No Checkbox</option>
+                      <option value="list">Tag List</option>
+                    </select>
+                  </div>
+
+                  {/* Type-Specific Rules */}
+                  {newType === "enum" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Dropdown Choices (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!canEdit}
+                        value={newOptions}
+                        onChange={(e) => setNewOptions(e.target.value)}
+                        placeholder="Low, Medium, High, Urgent"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                      />
+                    </div>
+                  )}
+
+                  {newType === "number" && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                          Minimum Value
+                        </label>
+                        <input
+                          type="number"
+                          disabled={!canEdit}
+                          value={newMin}
+                          onChange={(e) => setNewMin(e.target.value)}
+                          placeholder="0"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                          Maximum Value
+                        </label>
+                        <input
+                          type="number"
+                          disabled={!canEdit}
+                          value={newMax}
+                          onChange={(e) => setNewMax(e.target.value)}
+                          placeholder="100000"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {newType === "text" && (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                            Min Characters
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={!canEdit}
+                            value={newMinLen}
+                            onChange={(e) => setNewMinLen(e.target.value)}
+                            placeholder="Optional"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                            Max Characters
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            disabled={!canEdit}
+                            value={newMaxLen}
+                            onChange={(e) => setNewMaxLen(e.target.value)}
+                            placeholder="Optional"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                          Format Validation
+                        </label>
+                        <select
+                          disabled={!canEdit}
+                          value={newPatternPreset}
+                          onChange={(e) =>
+                            setNewPatternPreset(e.target.value as "none" | "email" | "code")
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                        >
+                          <option value="none">Any text</option>
+                          <option value="email">Valid email address</option>
+                          <option value="code">Uppercase tracking code (A-Z, 0-9, -)</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Privacy Preset */}
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Role Privacy
+                    </label>
+                    <select
+                      disabled={!canEdit}
+                      value={privacyPreset}
+                      onChange={(e) => setPrivacyPreset(e.target.value as PrivacyPreset)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                    >
+                      <option value="standard">Visible to everyone (Default)</option>
+                      <option value="protected">Masked for Editors · Hidden from Viewers</option>
+                      <option value="admin_only">Admin Only (Hidden from Editors &amp; Viewers)</option>
+                    </select>
+                  </div>
+
+                  {/* Checkboxes */}
+                  <div className="flex flex-wrap gap-4 pt-1">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={newRequired}
+                        onChange={(e) => setNewRequired(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                      />
+                      <span>Required field</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        disabled={!canEdit}
+                        checked={newUnique}
+                        onChange={(e) => setNewUnique(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                      />
+                      <span>Prevent duplicates</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!canEdit || !newLabel.trim()}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add Field to {schema.name}</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 };
-

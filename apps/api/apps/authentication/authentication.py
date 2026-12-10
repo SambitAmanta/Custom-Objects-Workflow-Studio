@@ -10,17 +10,26 @@ from rest_framework import authentication, exceptions
 User = get_user_model()
 
 
-class ForgeAuthPrincipal:
+class SchemaLoomAuthPrincipal:
     """Represents the authenticated principal with active tenant and role context."""
 
     def __init__(
-        self, user, tenant_id: str, role: str, is_api_key: bool = False, api_key_instance=None
+        self,
+        user,
+        tenant_id: str,
+        role: str,
+        is_api_key: bool = False,
+        api_key_instance=None,
+        tenant_slug: str = "",
+        is_demo: bool = False,
     ):
         self.user = user
         self.tenant_id = str(tenant_id)
         self.role = role
         self.is_api_key = is_api_key
         self.api_key_instance = api_key_instance
+        self.tenant_slug = tenant_slug
+        self.is_demo = is_demo
 
     @property
     def id(self) -> str:
@@ -36,7 +45,7 @@ class ForgeAuthPrincipal:
         return f"Principal({self.id}, tenant={self.tenant_id}, role={self.role})"
 
 
-class ForgeJWTAuthentication(authentication.BaseAuthentication):
+class SchemaLoomJWTAuthentication(authentication.BaseAuthentication):
     def authenticate(self, request):
         auth_header = request.headers.get("Authorization")
         if not auth_header or not auth_header.startswith("Bearer "):
@@ -86,11 +95,13 @@ class ForgeJWTAuthentication(authentication.BaseAuthentication):
             if not membership:
                 raise exceptions.PermissionDenied("User does not belong to any active tenant")
 
-        principal = ForgeAuthPrincipal(
+        principal = SchemaLoomAuthPrincipal(
             user=user,
             tenant_id=str(membership.tenant.id),
             role=membership.role,
             is_api_key=False,
+            tenant_slug=membership.tenant.slug,
+            is_demo=membership.tenant.is_demo,
         )
         return (user, principal)
 
@@ -106,12 +117,12 @@ class ApiKeyAuthentication(authentication.BaseAuthentication):
         if not raw_key:
             return None
 
-        # Format: fg_xxxxxxxx_secret
+        # Format: sl_xxxxxxxx_secret
         parts = raw_key.split("_", 2)
-        if len(parts) < 3 or parts[0] != "fg":
+        if len(parts) < 3 or parts[0] != "sl":
             raise exceptions.AuthenticationFailed("Invalid API key format")
 
-        prefix = f"fg_{parts[1]}"
+        prefix = f"sl_{parts[1]}"
         key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
         try:
@@ -127,11 +138,13 @@ class ApiKeyAuthentication(authentication.BaseAuthentication):
                 "API key is expired, revoked, or tenant is inactive"
             )
 
-        principal = ForgeAuthPrincipal(
+        principal = SchemaLoomAuthPrincipal(
             user=AnonymousUser(),
             tenant_id=str(api_key.tenant.id),
             role=api_key.role,
             is_api_key=True,
             api_key_instance=api_key,
+            tenant_slug=api_key.tenant.slug,
+            is_demo=api_key.tenant.is_demo,
         )
         return (AnonymousUser(), principal)

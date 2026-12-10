@@ -1,4 +1,4 @@
-# Application Load Balancer for Forge API
+# Application Load Balancer for SchemaLoom API
 resource "aws_lb" "api" {
   name               = "${var.app_name}-${var.environment}-alb"
   internal           = false

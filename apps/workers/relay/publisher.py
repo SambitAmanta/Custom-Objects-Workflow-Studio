@@ -35,7 +35,9 @@ class OutboxRelayWorker:
         lease_seconds: int = 30,
     ):
         self.client = mongo_client
-        self.db = mongo_client[db_name or getattr(settings, "MONGO_DB_NAME", "forge_tenant_data")]
+        self.db = mongo_client[
+            db_name or getattr(settings, "MONGO_DB_NAME", "schemaloom_tenant_data")
+        ]
         self.collection = self.db["outbox"]
         self.queue_url = queue_url or getattr(settings, "SQS_OUTBOX_QUEUE_URL", "")
         self.worker_id = worker_id or f"relay-{uuid.uuid4().hex[:8]}"

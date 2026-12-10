@@ -492,7 +492,9 @@ class RecordService:
 
         # Whitelist filtering
         for key, val in filters.items():
-            if key.startswith("data."):
+            if key == "state" and val is not None:
+                mongo_filter["state"] = str(val).strip()
+            elif key.startswith("data."):
                 raw_name = key[5:]
                 op = "eq"
                 if "[" in raw_name and raw_name.endswith("]"):

@@ -13,18 +13,18 @@ variable "environment" {
 variable "app_name" {
   description = "Application name"
   type        = string
-  default     = "forge"
+  default     = "schemaloom"
 }
 
 variable "ecr_api_image_url" {
-  description = "ECR Repository URL for Forge API image"
+  description = "ECR Repository URL for SchemaLoom API image"
   type        = string
-  default     = "forge-api"
+  default     = "schemaloom-api"
 }
 
 variable "ecr_workers_image_url" {
-  description = "ECR Repository URL for Forge Workers image"
+  description = "ECR Repository URL for SchemaLoom Workers image"
   type        = string
-  default     = "forge-workers"
+  default     = "schemaloom-workers"
 }
 

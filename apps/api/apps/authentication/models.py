@@ -17,6 +17,7 @@ class Tenant(models.Model):
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=100, unique=True, db_index=True)
     is_active = models.BooleanField(default=True)
+    is_demo = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -122,7 +123,7 @@ class ApiKey(models.Model):
         Raw secret is shown only once and never stored unhashed.
         """
         raw_token = uuid.uuid4().hex + uuid.uuid4().hex
-        prefix = f"fg_{raw_token[:8]}"
+        prefix = f"sl_{raw_token[:8]}"
         raw_key = f"{prefix}_{raw_token[8:]}"
         key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 

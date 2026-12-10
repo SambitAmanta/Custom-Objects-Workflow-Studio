@@ -1,11 +1,11 @@
-# Forge: Architecture Specification & Master Execution Plan
+# SchemaLoom: Architecture Specification & Master Execution Plan
 *A Multi-Tenant Custom Objects & Workflow Studio Platform*
 
 ---
 
 ## 1. Executive Summary & Core Architectural Goals
 
-**Forge** is a multi-tenant platform that enables tenants to define custom domain entities (schemas, validations, relationships, state transitions, and role-based permissions) and automatically generates:
+**SchemaLoom** is a multi-tenant platform that enables tenants to define custom domain entities (schemas, validations, relationships, state transitions, and role-based permissions) and automatically generates:
 1. **Dynamic, versioned, validated REST APIs** without per-type Django models.
 2. **Dynamic React UI components** (`<SchemaForm>`, `<SchemaTable>`, workflow state badges and transition triggers) driven directly by compiled schemas.
 3. **Guaranteed transactional side-effects** via the Transactional Outbox pattern into Standard SQS with dead-letter queueing (DLQ) and SSRF-hardened webhook dispatchers.
@@ -31,7 +31,7 @@
 flowchart TD
     subgraph ClientLayer ["Client & Design System"]
         UI["React 19 + TypeScript Studio"]
-        Lib["@forge/schema-renderer (Storybook)"]
+        Lib["@schemaloom/schema-renderer (Storybook)"]
         UI --> Lib
     end
 
@@ -52,25 +52,25 @@ flowchart TD
     end
 
     subgraph DataPlane ["Persistence Tier"]
-        Postgres[("PostgreSQL 16\n(Users, Tenants, Roles, Memberships, ApiKeys, WebhookEndpoints)")]
-        Mongo[("MongoDB 7.0+ Replica Set\n(ObjectTypes, Records, UniqueKeys, Outbox, AuditEvents)")]
+        Postgres[("PostgreSQL 16: Users, Tenants, Roles, Memberships, ApiKeys, WebhookEndpoints")]
+        Mongo[("MongoDB 7.0+ Replica Set: ObjectTypes, Records, UniqueKeys, Outbox, AuditEvents")]
     end
 
     subgraph AsyncPlane ["Event Pipeline & Workers"]
-        Relay["Outbox Relay Worker (Lease with pending OR expired in_flight)"]
+        Relay["Outbox Relay Worker (Lease with pending or expired in_flight)"]
         SQS["AWS Standard SQS + Native Redrive DLQ / LocalStack"]
         WebhookConsumer["Webhook Dispatcher (SSRF is_global + IP Pinning + Role-Masked)"]
         ExportConsumer["CSV Exporter (Deterministic S3 Key)"]
     end
 
-    ClientLayer -->|REST + JSONSchema| GW
-    GW -.->|Auth & Membership Verification| Postgres
-    GenericViewSet -->|TenantScopedRepository\n(Unit of Work: session.with_transaction)| Mongo
-    Mongo -.->|Poll & Claim via locked_until| Relay
-    Relay -->|Publish Event (at-least-once)| SQS
+    ClientLayer -->|"REST + JSONSchema"| GW
+    GW -.->|"Auth & Membership Verification"| Postgres
+    GenericViewSet -->|"TenantScopedRepository (Unit of Work: session.with_transaction)"| Mongo
+    Mongo -.->|"Poll & Claim via locked_until"| Relay
+    Relay -->|"Publish Event (at-least-once)"| SQS
     SQS --> WebhookConsumer
     SQS --> ExportConsumer
-    WebhookConsumer -.->|Dead-Letter| DLQ[SQS Dead-Letter Queue]
+    WebhookConsumer -.->|"Dead-Letter"| DLQ["SQS Dead-Letter Queue"]
 ```
 
 ---
@@ -252,13 +252,13 @@ flowchart TD
     - Validate destination IP with Python `ipaddress.ip_address(ip).is_global`.
     - IP Pinning with custom transport: connects directly to validated IP while preserving SNI hostname for TLS verification.
     - Disallow redirects (`allow_redirects=False`) and set a 5-second timeout.
-    - Signature: `X-Forge-Signature: t=<timestamp>,v1=HMAC_SHA256(secret, t + "." + payload)`.
+    - Signature: `X-SchemaLoom-Signature: t=<timestamp>,v1=HMAC_SHA256(secret, t + "." + payload)`.
     - Native SQS redrive for DLQ replay.
 - **CSV Exporter Consumer:**
   - Streams tenant records directly to S3 under a deterministic S3 key (`/exports/{tenant_id}/{export_id}.csv`) guaranteeing idempotent consumer retries.
 
 ### 3.7 UI Components & Schema Builder Studio
-- **Package `@forge/schema-renderer` (TypeScript + React 19):**
+- **Package `@schemaloom/schema-renderer` (TypeScript + React 19):**
   - `<SchemaForm schema={schema} onSubmit={...} permissions={permissions} />`: Renders form fields with client-side validation and permission-based masking.
   - `<SchemaTable schema={schema} records={records} onSort={...} onFilter={...} />`: Renders sortable, filterable records with cursor pagination.
   - `<WorkflowActions currentState={record.state} transitions={transitions} onTransition={...} />`: Renders state badge and authorized transition buttons.
@@ -449,7 +449,7 @@ Custom_Objects_Workflow_Studio/
 - Chaos test: Kill relay worker at two failure points (before SQS publish, and after SQS publish before outbox status update) and assert zero lost events and zero duplicate effects on internal stores.
 
 ### Phase 6: UI Component Package & Schema Builder Studio (Days 27–34)
-- Package `@forge/schema-renderer`:
+- Package `@schemaloom/schema-renderer`:
   - `<SchemaForm>` with client validation and field permission awareness.
   - `<SchemaTable>` with sort, filter, and pagination controls.
   - `<WorkflowActions>` with state badge and transition buttons.

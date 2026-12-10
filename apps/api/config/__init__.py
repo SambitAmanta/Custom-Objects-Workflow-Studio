@@ -1,2 +1,2 @@
-# Forge Django Configuration Package
+# SchemaLoom Django Configuration Package
 

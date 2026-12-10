@@ -4,7 +4,7 @@
 Accepted
 
 ## Context
-Forge is a multi-tenant platform where organizations define custom object schemas, field validations, workflows, and permissions at runtime. The system has two distinct data persistence requirements:
+SchemaLoom is a multi-tenant platform where organizations define custom object schemas, field validations, workflows, and permissions at runtime. The system has two distinct data persistence requirements:
 
 1. **Control Plane (Identity & Tenancy):** Users, tenants, memberships, roles, API keys, and webhook registrations require strict relational integrity, foreign key cascading constraints, and battle-tested authentication pipelines. Django's auth ecosystem and ORM migrations provide mature solutions for these requirements.
 2. **Data Plane (Dynamic Custom Objects):** Tenant-defined objects have arbitrary, evolving schemas with dynamic field types. Representing dynamic custom objects in a static relational database introduces significant drawbacks:

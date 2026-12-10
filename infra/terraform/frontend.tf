@@ -1,4 +1,4 @@
-# S3 Static Hosting and CloudFront Distribution for Forge Web Studio
+# S3 Static Hosting and CloudFront Distribution for SchemaLoom Web Studio
 
 resource "aws_s3_bucket" "frontend" {
   bucket        = "${var.app_name}-${var.environment}-studio-web"
@@ -22,7 +22,7 @@ resource "aws_s3_bucket_public_access_block" "frontend" {
 # CloudFront Origin Access Control (OAC)
 resource "aws_cloudfront_origin_access_control" "frontend_oac" {
   name                              = "${var.app_name}-${var.environment}-oac"
-  description                       = "OAC for Forge Studio static web bucket"
+  description                       = "OAC for SchemaLoom Studio static web bucket"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
