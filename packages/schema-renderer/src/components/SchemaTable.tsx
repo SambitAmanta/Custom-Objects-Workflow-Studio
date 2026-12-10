@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Inbox,
+  Link2,
   Loader2,
   Lock,
 } from "lucide-react";
@@ -28,6 +29,7 @@ export interface SchemaTableProps {
   isLoading?: boolean;
   emptyMessage?: string;
   className?: string;
+  referenceLabels?: Record<string, Record<string, string>>;
 }
 
 const CURRENCY_HINT_RE = /(amount|price|total|cost|budget|fee|salary|revenue|\$)/i;
@@ -79,7 +81,12 @@ function formatDateDisplay(val: any): string {
   });
 }
 
-function renderCellValue(field: FieldDefinition, value: any, isMasked: boolean): React.ReactNode {
+function renderCellValue(
+  field: FieldDefinition,
+  value: any,
+  isMasked: boolean,
+  referenceLabels?: Record<string, Record<string, string>>
+): React.ReactNode {
   if (isMasked || value === "***MASKED***") {
     return (
       <span
@@ -164,6 +171,16 @@ function renderCellValue(field: FieldDefinition, value: any, isMasked: boolean):
     );
   }
 
+  if (field.type === "reference") {
+    const linkedLabel = referenceLabels?.[field.target_type || ""]?.[String(value)];
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+        <Link2 className="h-3 w-3 shrink-0" />
+        <span>{linkedLabel || String(value)}</span>
+      </span>
+    );
+  }
+
   return <span className="text-slate-700 dark:text-slate-200">{String(value)}</span>;
 }
 
@@ -184,6 +201,7 @@ export const SchemaTable: React.FC<SchemaTableProps> = ({
   isLoading = false,
   emptyMessage = "No entries match your view yet. Click '+ New Entry' or ask SchemaLoom Assistant to add data.",
   className = "",
+  referenceLabels,
 }) => {
   const activeSortField = sortField ?? sortBy;
   const activeSortDirection = sortDirection ?? sortDir;
@@ -275,7 +293,7 @@ export const SchemaTable: React.FC<SchemaTableProps> = ({
                           fieldIdx === 0 ? "font-medium text-slate-900 dark:text-slate-100" : ""
                         }`}
                       >
-                        {renderCellValue(field, val, perm === "masked")}
+                        {renderCellValue(field, val, perm === "masked", referenceLabels)}
                       </td>
                     );
                   })}

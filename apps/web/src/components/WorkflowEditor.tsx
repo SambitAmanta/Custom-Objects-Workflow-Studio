@@ -270,11 +270,10 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
             {states.map((st) => (
               <span
                 key={st}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                  st === initialState
-                    ? "bg-indigo-600 text-white dark:bg-indigo-500"
-                    : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${st === initialState
+                  ? "bg-indigo-600 text-white dark:bg-indigo-500"
+                  : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  }`}
               >
                 <span>{formatStateLabel(st)}</span>
                 {st === initialState && (
@@ -454,11 +453,10 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
                       key={r}
                       type="button"
                       onClick={() => toggleRole(r)}
-                      className={`rounded-md px-2.5 py-1 text-xs font-semibold capitalize transition-colors ${
-                        newRoles.includes(r)
-                          ? "bg-indigo-600 text-white dark:bg-indigo-500"
-                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                      }`}
+                      className={`rounded-md px-2.5 py-1 text-xs font-semibold capitalize transition-colors ${newRoles.includes(r)
+                        ? "bg-indigo-600 text-white dark:bg-indigo-500"
+                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        }`}
                     >
                       {r}
                     </button>

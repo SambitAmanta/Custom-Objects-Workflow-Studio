@@ -30,6 +30,7 @@ import { api } from "../api/client";
 interface SchemaEditorProps {
   schema: ObjectSchema;
   role: UserRole;
+  availableSchemas?: ObjectSchema[];
   onSaved: (updated: ObjectSchema) => Promise<void> | void;
 }
 
@@ -69,7 +70,12 @@ function buildRulePills(field: FieldDefinition): string[] {
   return pills;
 }
 
-export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSaved }) => {
+export const SchemaEditor: React.FC<SchemaEditorProps> = ({
+  schema,
+  role,
+  availableSchemas = [],
+  onSaved,
+}) => {
   const [fields, setFields] = useState<FieldDefinition[]>(schema.fields || []);
   const [permissionsMap, setPermissionsMap] = useState<
     Record<string, Record<string, FieldPermission>>
@@ -82,6 +88,7 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
   const [newRequired, setNewRequired] = useState(false);
   const [newUnique, setNewUnique] = useState(false);
   const [newOptions, setNewOptions] = useState("");
+  const [newTargetType, setNewTargetType] = useState("");
   const [newMin, setNewMin] = useState("");
   const [newMax, setNewMax] = useState("");
   const [newMinLen, setNewMinLen] = useState("");
@@ -183,6 +190,14 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
         .filter(Boolean);
       fieldDef.options = parsedOpts.length > 0 ? parsedOpts : ["Option A", "Option B"];
     }
+    if (newType === "reference") {
+      const target = newTargetType || availableSchemas[0]?.slug || "";
+      if (!target) {
+        setSaveError("Select a target object to link.");
+        return;
+      }
+      fieldDef.target_type = target;
+    }
     if (newType === "list") {
       fieldDef.item_type = "text";
     }
@@ -207,6 +222,7 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
     setNewRequired(false);
     setNewUnique(false);
     setNewOptions("");
+    setNewTargetType("");
     setNewMin("");
     setNewMax("");
     setNewMinLen("");
@@ -331,13 +347,12 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                       {rulePills.map((pill) => (
                         <span
                           key={pill}
-                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                            pill === "Required"
-                              ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
-                              : pill === "Unique"
-                                ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
-                                : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-                          }`}
+                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${pill === "Required"
+                            ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                            : pill === "Unique"
+                              ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                            }`}
                         >
                           {pill === "Unique" && <KeyRound className="h-2.5 w-2.5" />}
                           {pill}
@@ -399,11 +414,10 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
               <button
                 type="button"
                 onClick={() => setRightPanelMode("builder")}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
-                  rightPanelMode === "builder"
-                    ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${rightPanelMode === "builder"
+                  ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Custom Field</span>
@@ -411,11 +425,10 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
               <button
                 type="button"
                 onClick={() => setRightPanelMode("preview")}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
-                  rightPanelMode === "preview"
-                    ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${rightPanelMode === "preview"
+                  ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  }`}
               >
                 <Eye className="h-3.5 w-3.5" />
                 <span>Live Form Preview</span>
@@ -431,7 +444,7 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                   <SchemaForm
                     schema={previewSchema}
                     role={role}
-                    onSubmit={async () => {}}
+                    onSubmit={async () => { }}
                     submitLabel="Test Validations"
                   />
                 </div>
@@ -476,10 +489,37 @@ export const SchemaEditor: React.FC<SchemaEditorProps> = ({ schema, role, onSave
                       <option value="date">Date</option>
                       <option value="boolean">Yes / No Checkbox</option>
                       <option value="list">Tag List</option>
+                      {availableSchemas.length > 0 && (
+                        <option value="reference">Link to Another Object</option>
+                      )}
                     </select>
                   </div>
 
                   {/* Type-Specific Rules */}
+                  {newType === "reference" && availableSchemas.length > 0 && (
+                    <div>
+                      <label
+                        htmlFor="schema-new-target"
+                        className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Linked Object
+                      </label>
+                      <select
+                        id="schema-new-target"
+                        disabled={!canEdit}
+                        value={newTargetType || availableSchemas[0]?.slug || ""}
+                        onChange={(e) => setNewTargetType(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-100"
+                      >
+                        {availableSchemas.map((s) => (
+                          <option key={s.slug} value={s.slug}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   {newType === "enum" && (
                     <div>
                       <label

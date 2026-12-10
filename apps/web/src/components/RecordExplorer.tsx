@@ -28,6 +28,7 @@ import { api } from "../api/client";
 interface RecordExplorerProps {
   schema: ObjectSchema;
   role: UserRole;
+  availableSchemas?: ObjectSchema[];
   onAskCopilot?: (prompt: string) => void;
 }
 
@@ -85,8 +86,19 @@ function getRecordTitle(schema: ObjectSchema, record: RecordItem, role: UserRole
   return parts.length > 0 ? parts.join(" · ") : `${schema.name} Entry`;
 }
 
-export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, onAskCopilot }) => {
+export const RecordExplorer: React.FC<RecordExplorerProps> = ({
+  schema,
+  role,
+  availableSchemas = [],
+  onAskCopilot,
+}) => {
   const [records, setRecords] = useState<RecordItem[]>([]);
+  const [referenceOptions, setReferenceOptions] = useState<
+    Record<string, Array<{ id: string; label: string }>>
+  >({});
+  const [referenceLabels, setReferenceLabels] = useState<Record<string, Record<string, string>>>(
+    {}
+  );
   const [cursorStack, setCursorStack] = useState<(string | undefined)[]>([]);
   const [currentCursor, setCurrentCursor] = useState<string | undefined>(undefined);
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
@@ -138,8 +150,61 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
     setStatusFilter("all");
     setCursorStack([]);
     setCurrentCursor(undefined);
-    fetchRecords(undefined);
+    void fetchRecords(undefined);
   }, [fetchRecords, role]);
+
+  useEffect(() => {
+    const targetSlugs = Array.from(
+      new Set(
+        schema.fields
+          .filter((f) => f.type === "reference" && f.target_type)
+          .map((f) => String(f.target_type))
+      )
+    );
+    if (targetSlugs.length === 0) {
+      setReferenceOptions({});
+      setReferenceLabels({});
+      return;
+    }
+
+    let cancelled = false;
+    const loadRefs = async () => {
+      const nextOpts: Record<string, Array<{ id: string; label: string }>> = {};
+      const nextLabels: Record<string, Record<string, string>> = {};
+      await Promise.all(
+        targetSlugs.map(async (targetSlug) => {
+          try {
+            const targetSchema = availableSchemas.find((s) => s.slug === targetSlug);
+            const res = await api.listRecords(targetSlug);
+            const items = res.records || [];
+            const opts: Array<{ id: string; label: string }> = [];
+            const labelsMap: Record<string, string> = {};
+            for (const rec of items) {
+              const title = targetSchema
+                ? getRecordTitle(targetSchema, rec, role)
+                : String(Object.values(rec.data || {})[0] || rec.id);
+              opts.push({ id: rec.id, label: title });
+              labelsMap[rec.id] = title;
+            }
+            nextOpts[targetSlug] = opts;
+            nextLabels[targetSlug] = labelsMap;
+          } catch {
+            nextOpts[targetSlug] = [];
+            nextLabels[targetSlug] = {};
+          }
+        })
+      );
+      if (!cancelled) {
+        setReferenceOptions(nextOpts);
+        setReferenceLabels(nextLabels);
+      }
+    };
+
+    void loadRefs();
+    return () => {
+      cancelled = true;
+    };
+  }, [schema.fields, availableSchemas, role]);
 
   const handleNextPage = () => {
     if (!nextCursor) return;
@@ -255,10 +320,10 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
         metricLabel = `Total ${numericField.label || numericField.name}`;
         metricValue = isCurrency
           ? new Intl.NumberFormat("en-US", {
-              style: "currency",
-              currency: "USD",
-              maximumFractionDigits: sum % 1 === 0 ? 0 : 2,
-            }).format(sum)
+            style: "currency",
+            currency: "USD",
+            maximumFractionDigits: sum % 1 === 0 ? 0 : 2,
+          }).format(sum)
           : new Intl.NumberFormat("en-US").format(sum);
       }
     }
@@ -511,11 +576,10 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
             <button
               type="button"
               onClick={() => setStatusFilter("all")}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                statusFilter === "all"
-                  ? "bg-indigo-600 text-white dark:bg-indigo-500"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-              }`}
+              className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${statusFilter === "all"
+                ? "bg-indigo-600 text-white dark:bg-indigo-500"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                }`}
             >
               All ({records.length})
             </button>
@@ -529,11 +593,10 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
-                    active
-                      ? "bg-indigo-600 text-white dark:bg-indigo-500"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                  }`}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${active
+                    ? "bg-indigo-600 text-white dark:bg-indigo-500"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    }`}
                 >
                   {formatStateLabel(st)} ({count})
                 </button>
@@ -567,6 +630,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
         schema={schema}
         records={filteredRecords}
         role={role}
+        referenceLabels={referenceLabels}
         isLoading={isLoading}
         sortField={sortField}
         sortDirection={sortDirection}
@@ -621,13 +685,12 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
                       return (
                         <React.Fragment key={st}>
                           <div
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                              isCurrent
-                                ? "bg-indigo-600 text-white shadow-xs ring-2 ring-indigo-500/30 dark:bg-indigo-500"
-                                : isCompleted
-                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
-                                  : "bg-white text-slate-500 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700"
-                            }`}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${isCurrent
+                              ? "bg-indigo-600 text-white shadow-xs ring-2 ring-indigo-500/30 dark:bg-indigo-500"
+                              : isCompleted
+                                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                : "bg-white text-slate-500 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700"
+                              }`}
                           >
                             {isCompleted && <CheckCircle2 className="h-3.5 w-3.5" />}
                             <span>{formatStateLabel(st)}</span>
@@ -681,6 +744,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
                   schema={schema}
                   initialData={selectedRecord.data}
                   role={role}
+                  referenceOptions={referenceOptions}
                   isSubmitting={isSavingEdit}
                   onSubmit={handleUpdateSubmit}
                   onCancel={() => setSelectedRecord(null)}
@@ -767,6 +831,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({ schema, role, on
               <SchemaForm
                 schema={schema}
                 role={role}
+                referenceOptions={referenceOptions}
                 isSubmitting={isCreating}
                 submitLabel={`Create ${schema.name}`}
                 onSubmit={handleCreateSubmit}
