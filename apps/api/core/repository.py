@@ -156,6 +156,18 @@ class TenantScopedRepository:
         scoped_filter = self._scope_filter(filter_query, include_deleted=False)
         return self.db[collection].update_one(scoped_filter, update, session=session, **kwargs)
 
+    def update_many(
+        self,
+        collection: str,
+        filter_query: dict,
+        update: dict,
+        session: ClientSession | None = None,
+        **kwargs,
+    ) -> pymongo.results.UpdateResult:
+        """Updates all active documents matching filter within this tenant."""
+        scoped_filter = self._scope_filter(filter_query, include_deleted=False)
+        return self.db[collection].update_many(scoped_filter, update, session=session, **kwargs)
+
     def find_one_and_update(
         self,
         collection: str,
@@ -190,6 +202,20 @@ class TenantScopedRepository:
             }
         }
         return self.db[collection].update_one(scoped_filter, update, session=session, **kwargs)
+
+    def soft_delete_many(
+        self, collection: str, filter_query: dict, session: ClientSession | None = None, **kwargs
+    ) -> pymongo.results.UpdateResult:
+        """Soft-deletes all matching active documents within this tenant."""
+        scoped_filter = self._scope_filter(filter_query, include_deleted=False)
+        now = timezone.now().isoformat()
+        update = {
+            "$set": {
+                "deleted_at": now,
+                "updated_at": now,
+            }
+        }
+        return self.db[collection].update_many(scoped_filter, update, session=session, **kwargs)
 
     def aggregate(
         self, collection: str, pipeline: list[dict], session: ClientSession | None = None, **kwargs

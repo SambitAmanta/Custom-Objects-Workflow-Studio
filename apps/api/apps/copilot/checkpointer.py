@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import random
 from collections.abc import Iterator, Sequence
 from typing import Any
@@ -27,6 +29,7 @@ class TenantScopedMongoCheckpointer(BaseCheckpointSaver):
     CHECKPOINTS_COLLECTION = "copilot_checkpoints"
     BLOBS_COLLECTION = "copilot_blobs"
     WRITES_COLLECTION = "copilot_writes"
+    THREADS_COLLECTION = "copilot_threads"
 
     def __init__(self, repo: TenantScopedRepository, principal_id: str | None = None):
         super().__init__()
@@ -63,6 +66,14 @@ class TenantScopedMongoCheckpointer(BaseCheckpointSaver):
                     ("checkpoint_id", pymongo.ASCENDING),
                     ("task_id", pymongo.ASCENDING),
                     ("idx", pymongo.ASCENDING),
+                ],
+                unique=True,
+            )
+            self.repo.db[self.THREADS_COLLECTION].create_index(
+                [
+                    ("tenant_id", pymongo.ASCENDING),
+                    ("principal_id", pymongo.ASCENDING),
+                    ("thread_id", pymongo.ASCENDING),
                 ],
                 unique=True,
             )
@@ -326,8 +337,180 @@ class TenantScopedMongoCheckpointer(BaseCheckpointSaver):
             else:
                 self.repo.insert_one(self.WRITES_COLLECTION, write_doc)
 
-    def delete_thread(self, thread_id: str) -> None:
-        self.repo.soft_delete(self.CHECKPOINTS_COLLECTION, {"thread_id": thread_id})
+    def delete_thread(self, thread_id: str) -> bool:
+        """Soft-deletes thread metadata and all checkpoints/blobs/writes for this user."""
+        thread_filter: dict[str, Any] = {"thread_id": thread_id}
+        if self.principal_id:
+            thread_filter["principal_id"] = self.principal_id
+
+        meta_res = self.repo.soft_delete_many(self.THREADS_COLLECTION, thread_filter)
+        ckpt_res = self.repo.soft_delete_many(self.CHECKPOINTS_COLLECTION, thread_filter)
+        self.repo.soft_delete_many(self.BLOBS_COLLECTION, {"thread_id": thread_id})
+        self.repo.soft_delete_many(self.WRITES_COLLECTION, {"thread_id": thread_id})
+        return (meta_res.modified_count + ckpt_res.modified_count) > 0
+
+    def upsert_thread_metadata(
+        self,
+        thread_id: str,
+        title: str | None = None,
+        preview: str | None = None,
+        increment_messages: int = 0,
+    ) -> dict[str, Any]:
+        """Creates or updates per-user thread metadata for sidebar conversation history."""
+        now = timezone.now().isoformat()
+        query: dict[str, Any] = {"thread_id": thread_id}
+        if self.principal_id:
+            query["principal_id"] = self.principal_id
+
+        existing = self.repo.find_one(self.THREADS_COLLECTION, query)
+        if existing:
+            updates: dict[str, Any] = {"updated_at": now}
+            if preview is not None:
+                updates["preview"] = preview[:140]
+            if increment_messages:
+                updates["message_count"] = (
+                    int(existing.get("message_count", 0)) + increment_messages
+                )
+            self.repo.update_one(self.THREADS_COLLECTION, query, {"$set": updates})
+            return {**existing, **updates}
+
+        raw_title = (title or "New conversation").strip()
+        clean_title = raw_title if len(raw_title) <= 64 else f"{raw_title[:61].rstrip()}..."
+        doc = {
+            "thread_id": thread_id,
+            "principal_id": self.principal_id or "anonymous",
+            "title": clean_title,
+            "preview": (preview or raw_title)[:140],
+            "message_count": max(increment_messages, 1),
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.repo.insert_one(self.THREADS_COLLECTION, doc)
+        return doc
+
+    def list_threads(self, limit: int = 30) -> list[dict[str, Any]]:
+        """Lists active conversation threads belonging strictly to the active principal."""
+        query: dict[str, Any] = {}
+        if self.principal_id:
+            query["principal_id"] = self.principal_id
+        cursor = (
+            self.repo.find(self.THREADS_COLLECTION, query)
+            .sort("updated_at", pymongo.DESCENDING)
+            .limit(limit)
+        )
+        return [
+            {
+                "thread_id": d["thread_id"],
+                "title": d.get("title") or "Conversation",
+                "preview": d.get("preview") or "",
+                "message_count": int(d.get("message_count", 0)),
+                "created_at": d.get("created_at"),
+                "updated_at": d.get("updated_at"),
+            }
+            for d in cursor
+        ]
+
+    def get_thread_metadata(self, thread_id: str) -> dict[str, Any] | None:
+        query: dict[str, Any] = {"thread_id": thread_id}
+        if self.principal_id:
+            query["principal_id"] = self.principal_id
+        doc = self.repo.find_one(self.THREADS_COLLECTION, query)
+        if not doc:
+            return None
+        return {
+            "thread_id": doc["thread_id"],
+            "title": doc.get("title") or "Conversation",
+            "preview": doc.get("preview") or "",
+            "message_count": int(doc.get("message_count", 0)),
+            "created_at": doc.get("created_at"),
+            "updated_at": doc.get("updated_at"),
+        }
+
+    def rename_thread(self, thread_id: str, title: str) -> dict[str, Any] | None:
+        query: dict[str, Any] = {"thread_id": thread_id}
+        if self.principal_id:
+            query["principal_id"] = self.principal_id
+        clean = title.strip()[:120]
+        if not clean:
+            return None
+        now = timezone.now().isoformat()
+        res = self.repo.update_one(
+            self.THREADS_COLLECTION,
+            query,
+            {"$set": {"title": clean, "updated_at": now}},
+        )
+        if res.matched_count == 0:
+            return None
+        return self.get_thread_metadata(thread_id)
+
+    @staticmethod
+    def serialize_thread_messages(checkpoint_tuple: CheckpointTuple) -> dict[str, Any]:
+        """Reconstructs human-readable UI messages and any pending approval from checkpoint state."""
+        channel_values = (checkpoint_tuple.checkpoint or {}).get("channel_values") or {}
+        raw_messages = channel_values.get("messages") or []
+        pending_write = channel_values.get("pending_write")
+        approval_decision = channel_values.get("approval_decision")
+
+        pending_approval = None
+        if isinstance(pending_write, dict) and approval_decision is None:
+            pending_approval = {
+                "tool_call_id": pending_write.get("tool_call_id", ""),
+                "tool": pending_write.get("name", ""),
+                **(pending_write.get("preview") or {}),
+            }
+
+        ui_messages: list[dict[str, Any]] = []
+        current_assistant: dict[str, Any] | None = None
+
+        for idx, msg in enumerate(raw_messages):
+            role = msg.get("role")
+            if role == "user":
+                current_assistant = None
+                ui_messages.append(
+                    {
+                        "id": f"hist-user-{idx}",
+                        "role": "user",
+                        "content": str(msg.get("text") or ""),
+                    }
+                )
+            elif role == "model":
+                if current_assistant is None:
+                    current_assistant = {
+                        "id": f"hist-assistant-{idx}",
+                        "role": "assistant",
+                        "content": "",
+                        "toolStatuses": [],
+                    }
+                    ui_messages.append(current_assistant)
+
+                text_piece = str(msg.get("text") or "")
+                if text_piece:
+                    if current_assistant["content"]:
+                        current_assistant["content"] += "\n"
+                    current_assistant["content"] += text_piece
+
+                for tc in msg.get("tool_calls") or []:
+                    tc_name = tc.get("name")
+                    if tc_name:
+                        current_assistant["toolStatuses"].append(
+                            {"name": tc_name, "status": "done"}
+                        )
+
+        if pending_approval is not None:
+            if current_assistant is None:
+                current_assistant = {
+                    "id": "hist-assistant-pending",
+                    "role": "assistant",
+                    "content": "",
+                    "toolStatuses": [],
+                }
+                ui_messages.append(current_assistant)
+            current_assistant["approval"] = {"payload": pending_approval}
+
+        return {
+            "messages": ui_messages,
+            "is_interrupted": pending_approval is not None,
+        }
 
     def get_next_version(self, current: str | None, channel: Any) -> str:
         if current is None:

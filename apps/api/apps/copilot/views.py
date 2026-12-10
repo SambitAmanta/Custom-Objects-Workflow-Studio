@@ -136,6 +136,14 @@ class CopilotChatView(APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
+        checkpointer = TenantScopedMongoCheckpointer(repo=repo, principal_id=str(principal.id))
+        checkpointer.upsert_thread_metadata(
+            thread_id=thread_id,
+            title=message,
+            preview=message,
+            increment_messages=1,
+        )
+
         tenant_slug = _resolve_tenant_slug(principal)
 
         def event_stream():
@@ -196,6 +204,11 @@ class CopilotResumeView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        checkpointer.upsert_thread_metadata(
+            thread_id=thread_id,
+            increment_messages=1,
+        )
+
         quota = CopilotQuotaManager().get_status(
             tenant_id=str(principal.tenant_id),
             session_id=str(principal.id),
@@ -230,3 +243,69 @@ class CopilotResumeView(APIView):
         response["X-Accel-Buffering"] = "no"
         response["X-Copilot-Thread-Id"] = thread_id
         return response
+
+
+class CopilotThreadListView(APIView):
+    """Lists saved AI Assistant conversation threads belonging strictly to the active user."""
+
+    def get(self, request):
+        principal = getattr(request, "auth", None)
+        repo = TenantScopedRepository(tenant_id=str(principal.tenant_id))
+        checkpointer = TenantScopedMongoCheckpointer(repo=repo, principal_id=str(principal.id))
+        threads = checkpointer.list_threads()
+        return Response({"threads": threads})
+
+
+class CopilotThreadDetailView(APIView):
+    """Loads, renames, or deletes a persisted per-user AI Assistant thread."""
+
+    def get(self, request, thread_id: str):
+        principal = getattr(request, "auth", None)
+        repo = TenantScopedRepository(tenant_id=str(principal.tenant_id))
+        checkpointer = TenantScopedMongoCheckpointer(repo=repo, principal_id=str(principal.id))
+        ckpt_tuple = checkpointer.get_tuple(
+            {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+        )
+        if not ckpt_tuple:
+            return Response(
+                {"detail": f"Copilot thread '{thread_id}' not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        meta = checkpointer.get_thread_metadata(thread_id) or {
+            "thread_id": thread_id,
+            "title": "Conversation",
+            "updated_at": None,
+        }
+        serialized = checkpointer.serialize_thread_messages(ckpt_tuple)
+        return Response({**meta, **serialized})
+
+    def patch(self, request, thread_id: str):
+        principal = getattr(request, "auth", None)
+        title = str(request.data.get("title") or "").strip()
+        if not title:
+            return Response(
+                {"detail": "Non-empty 'title' is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        repo = TenantScopedRepository(tenant_id=str(principal.tenant_id))
+        checkpointer = TenantScopedMongoCheckpointer(repo=repo, principal_id=str(principal.id))
+        updated = checkpointer.rename_thread(thread_id, title)
+        if not updated:
+            return Response(
+                {"detail": f"Copilot thread '{thread_id}' not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(updated)
+
+    def delete(self, request, thread_id: str):
+        principal = getattr(request, "auth", None)
+        repo = TenantScopedRepository(tenant_id=str(principal.tenant_id))
+        checkpointer = TenantScopedMongoCheckpointer(repo=repo, principal_id=str(principal.id))
+        deleted = checkpointer.delete_thread(thread_id)
+        if not deleted:
+            return Response(
+                {"detail": f"Copilot thread '{thread_id}' not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
