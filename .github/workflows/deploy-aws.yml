@@ -34,7 +34,7 @@ jobs:
         env:
           DJANGO_SETTINGS_MODULE: config.settings
           DJANGO_SECRET_KEY: testing-ci-key-1234567890
-          FORGE_SERVER_SECRET: testing-forge-secret-key-64-chars-0123456789abcdef0123456789abcdef
+          SCHEMALOOM_SERVER_SECRET: testing-schemaloom-secret-key-64-chars-0123456789abcdef0123456789abcdef
           JWT_SECRET_KEY: testing-jwt-secret-key-32-chars-long
           AWS_ACCESS_KEY_ID: testing
           AWS_SECRET_ACCESS_KEY: testing
@@ -77,38 +77,38 @@ jobs:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t $ECR_REGISTRY/forge-api:$IMAGE_TAG -t $ECR_REGISTRY/forge-api:latest -f apps/api/Dockerfile .
-          docker push $ECR_REGISTRY/forge-api:$IMAGE_TAG
-          docker push $ECR_REGISTRY/forge-api:latest
+          docker build -t $ECR_REGISTRY/schemaloom-api:$IMAGE_TAG -t $ECR_REGISTRY/schemaloom-api:latest -f apps/api/Dockerfile .
+          docker push $ECR_REGISTRY/schemaloom-api:$IMAGE_TAG
+          docker push $ECR_REGISTRY/schemaloom-api:latest
 
       - name: Build, tag, and push Workers image to Amazon ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build -t $ECR_REGISTRY/forge-workers:$IMAGE_TAG -t $ECR_REGISTRY/forge-workers:latest -f apps/workers/Dockerfile .
-          docker push $ECR_REGISTRY/forge-workers:$IMAGE_TAG
-          docker push $ECR_REGISTRY/forge-workers:latest
+          docker build -t $ECR_REGISTRY/schemaloom-workers:$IMAGE_TAG -t $ECR_REGISTRY/schemaloom-workers:latest -f apps/workers/Dockerfile .
+          docker push $ECR_REGISTRY/schemaloom-workers:$IMAGE_TAG
+          docker push $ECR_REGISTRY/schemaloom-workers:latest
 
       - name: Deploy API Service to Amazon ECS
         run: |
-          aws ecs update-service --cluster forge-${{ inputs.environment }}-cluster \
-                                 --service forge-${{ inputs.environment }}-api-service \
+          aws ecs update-service --cluster schemaloom-${{ inputs.environment }}-cluster \
+                                 --service schemaloom-${{ inputs.environment }}-api-service \
                                  --force-new-deployment
 
       - name: Deploy Workers Service to Amazon ECS
         run: |
-          aws ecs update-service --cluster forge-${{ inputs.environment }}-cluster \
-                                 --service forge-${{ inputs.environment }}-workers-service \
+          aws ecs update-service --cluster schemaloom-${{ inputs.environment }}-cluster \
+                                 --service schemaloom-${{ inputs.environment }}-workers-service \
                                  --force-new-deployment
 
       - name: Build Frontend & Deploy to S3 + Invalidate CloudFront
         env:
           VITE_API_URL: ${{ secrets.PROD_API_URL }}
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run build
-          aws s3 sync apps/web/dist s3://forge-${{ inputs.environment }}-studio-web --delete
+          aws s3 sync apps/web/dist s3://schemaloom-${{ inputs.environment }}-studio-web --delete
           if [ -n "${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }}" ]; then
             aws cloudfront create-invalidation --distribution-id ${{ secrets.CLOUDFRONT_DISTRIBUTION_ID }} --paths "/*"
           fi

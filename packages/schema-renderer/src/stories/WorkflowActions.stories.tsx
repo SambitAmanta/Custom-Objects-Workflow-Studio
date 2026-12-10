@@ -33,8 +33,8 @@ const submittedTransitions: WorkflowTransition[] = [
 ];
 
 export const DraftState = () => (
-  <div style={{ maxWidth: "600px", padding: "2rem" }}>
-    <h3>Draft State (Submit Action Available)</h3>
+  <div className="max-w-xl p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">Draft State (Submit Action Available)</h3>
     <WorkflowActions
       currentState="draft"
       availableTransitions={draftTransitions}
@@ -44,8 +44,10 @@ export const DraftState = () => (
 );
 
 export const SubmittedState = () => (
-  <div style={{ maxWidth: "600px", padding: "2rem" }}>
-    <h3>Submitted State (Approve with Guard Condition / Reject Actions)</h3>
+  <div className="max-w-xl p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">
+      Submitted State (Approve with Guard Condition / Reject Actions)
+    </h3>
     <WorkflowActions
       currentState="submitted"
       availableTransitions={submittedTransitions}
@@ -55,8 +57,10 @@ export const SubmittedState = () => (
 );
 
 export const ApprovedTerminalState = () => (
-  <div style={{ maxWidth: "600px", padding: "2rem" }}>
-    <h3>Approved State (Terminal or No Available Actions)</h3>
+  <div className="max-w-xl p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">
+      Approved State (Terminal or No Available Actions)
+    </h3>
     <WorkflowActions
       currentState="approved"
       availableTransitions={[]}

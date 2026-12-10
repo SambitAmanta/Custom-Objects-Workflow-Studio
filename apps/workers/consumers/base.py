@@ -30,7 +30,9 @@ class BaseSQSConsumer(ABC):
     ):
         self.consumer_name = consumer_name
         self.client = mongo_client
-        self.db = mongo_client[db_name or getattr(settings, "MONGO_DB_NAME", "forge_tenant_data")]
+        self.db = mongo_client[
+            db_name or getattr(settings, "MONGO_DB_NAME", "schemaloom_tenant_data")
+        ]
         self.ledger = self.db[self.LEDGER_COLLECTION]
         self.queue_url = queue_url or getattr(settings, "SQS_OUTBOX_QUEUE_URL", "")
 

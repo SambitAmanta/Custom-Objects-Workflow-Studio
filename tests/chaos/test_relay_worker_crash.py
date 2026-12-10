@@ -39,10 +39,10 @@ class TestRelayWorkerCrashAndDeduplication:
                 "sqs",
                 region_name="us-east-1",
             )
-            queue = self.sqs.create_queue(QueueName="forge-chaos-outbox")
+            queue = self.sqs.create_queue(QueueName="schemaloom-chaos-outbox")
             self.queue_url = queue["QueueUrl"]
             self.mongo_client = mongomock.MongoClient()
-            self.db = self.mongo_client["forge_test_db"]
+            self.db = self.mongo_client["schemaloom_test_db"]
             self.tenant_id = str(uuid.uuid4())
             yield
 
@@ -73,7 +73,7 @@ class TestRelayWorkerCrashAndDeduplication:
         # 2. First relay worker attempts to publish but crashes BEFORE SQS send
         worker_1 = OutboxRelayWorker(
             mongo_client=self.mongo_client,
-            db_name="forge_test_db",
+            db_name="schemaloom_test_db",
             sqs_client=self.sqs,
             queue_url=self.queue_url,
             worker_id="relay-1",
@@ -97,7 +97,7 @@ class TestRelayWorkerCrashAndDeduplication:
         # 5. Second relay worker restarts and claims expired event
         worker_2 = OutboxRelayWorker(
             mongo_client=self.mongo_client,
-            db_name="forge_test_db",
+            db_name="schemaloom_test_db",
             sqs_client=self.sqs,
             queue_url=self.queue_url,
             worker_id="relay-2",
@@ -145,7 +145,7 @@ class TestRelayWorkerCrashAndDeduplication:
 
         worker_1 = OutboxRelayWorker(
             mongo_client=self.mongo_client,
-            db_name="forge_test_db",
+            db_name="schemaloom_test_db",
             sqs_client=self.sqs,
             queue_url=self.queue_url,
             worker_id="relay-1",
@@ -169,7 +169,7 @@ class TestRelayWorkerCrashAndDeduplication:
         # Worker 2 restarts and republishes the same event
         worker_2 = OutboxRelayWorker(
             mongo_client=self.mongo_client,
-            db_name="forge_test_db",
+            db_name="schemaloom_test_db",
             sqs_client=self.sqs,
             queue_url=self.queue_url,
             worker_id="relay-2",
@@ -183,7 +183,7 @@ class TestRelayWorkerCrashAndDeduplication:
         # SQS now has 2 duplicate messages for this event_id
         consumer = CountingTestConsumer(
             mongo_client=self.mongo_client,
-            db_name="forge_test_db",
+            db_name="schemaloom_test_db",
             sqs_client=self.sqs,
             queue_url=self.queue_url,
         )

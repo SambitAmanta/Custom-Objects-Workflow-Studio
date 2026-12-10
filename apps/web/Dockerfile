@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for Forge Web Studio
+# Multi-stage production Dockerfile for SchemaLoom Web Studio
 FROM node:20-alpine AS builder
 
 WORKDIR /app
@@ -16,8 +16,8 @@ COPY packages/schema-renderer ./packages/schema-renderer
 COPY apps/web ./apps/web
 
 # Build schema renderer and web app
-RUN npm run build --workspace=@forge/schema-renderer
-RUN npm run build --workspace=forge-web-studio
+RUN npm run build --workspace=@schemaloom/schema-renderer
+RUN npm run build --workspace=schemaloom-web-studio
 
 # Nginx Alpine runtime for static SPA serving
 FROM nginx:alpine

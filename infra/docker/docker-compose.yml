@@ -1,25 +1,25 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: forge-postgres
+    container_name: schemaloom-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: forge_db
-      POSTGRES_USER: forge_user
-      POSTGRES_PASSWORD: forge_password
+      POSTGRES_DB: schemaloom_db
+      POSTGRES_USER: schemaloom_user
+      POSTGRES_PASSWORD: schemaloom_password
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U forge_user -d forge_db"]
+      test: ["CMD-SHELL", "pg_isready -U schemaloom_user -d schemaloom_db"]
       interval: 5s
       timeout: 5s
       retries: 5
 
   mongo:
     image: mongo:7.0
-    container_name: forge-mongo
+    container_name: schemaloom-mongo
     restart: unless-stopped
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
@@ -34,7 +34,7 @@ services:
 
   mongo-init:
     image: mongo:7.0
-    container_name: forge-mongo-init
+    container_name: schemaloom-mongo-init
     depends_on:
       mongo:
         condition: service_healthy
@@ -61,7 +61,7 @@ services:
 
   localstack:
     image: localstack/localstack:3.0
-    container_name: forge-localstack
+    container_name: schemaloom-localstack
     restart: unless-stopped
     ports:
       - "4566:4566"
@@ -70,6 +70,18 @@ services:
       - AWS_DEFAULT_REGION=us-east-1
     volumes:
       - localstack_data:/var/lib/localstack
+
+  redis:
+    image: redis:7-alpine
+    container_name: schemaloom-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres_data:

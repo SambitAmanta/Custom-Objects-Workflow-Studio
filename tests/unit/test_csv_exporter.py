@@ -21,14 +21,14 @@ class TestCSVStreamingExporter:
 
         with mock_aws():
             self.s3 = boto3.client("s3", region_name="us-east-1")
-            self.bucket_name = "test-forge-exports"
+            self.bucket_name = "test-schemaloom-exports"
             self.s3.create_bucket(Bucket=self.bucket_name)
 
             self.mongo_client = mongomock.MongoClient()
             self.tenant_id = str(uuid.uuid4())
             self.exporter = CSVStreamingExporter(
                 mongo_client=self.mongo_client,
-                db_name="forge_tenant_data",
+                db_name="schemaloom_tenant_data",
                 s3_client=self.s3,
                 bucket_name=self.bucket_name,
             )
@@ -36,7 +36,7 @@ class TestCSVStreamingExporter:
 
     def test_export_records_to_s3_deterministic_key(self):
         # 1. Insert records into mongo
-        db = self.mongo_client["forge_tenant_data"]
+        db = self.mongo_client["schemaloom_tenant_data"]
         for i in range(3):
             db["records"].insert_one(
                 {
@@ -71,7 +71,7 @@ class TestCSVStreamingExporter:
 
     def test_export_records_to_s3_masks_fields_for_viewer_and_editor(self):
         """Verifies that CSV streaming export masks sensitive fields according to role."""
-        db = self.mongo_client["forge_tenant_data"]
+        db = self.mongo_client["schemaloom_tenant_data"]
 
         # Insert schema with field permissions
         db["object_types"].insert_one(
@@ -150,7 +150,7 @@ class TestCSVStreamingExporter:
         from apps.records.services import RecordService
         from core.repository import TenantScopedRepository
 
-        db = self.mongo_client["forge_tenant_data"]
+        db = self.mongo_client["schemaloom_tenant_data"]
         db["object_types"].insert_one(
             {
                 "tenant_id": self.tenant_id,

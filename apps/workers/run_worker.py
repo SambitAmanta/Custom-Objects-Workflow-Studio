@@ -1,4 +1,4 @@
-"""Background worker orchestration script for Forge.
+"""Background worker orchestration script for SchemaLoom.
 
 Runs Outbox Relay Worker and SQS Consumer services (Webhook Dispatcher, CSV Exporter)
 with graceful shutdown and health reporting.
@@ -34,7 +34,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s",
 )
-logger = logging.getLogger("forge.workers")
+logger = logging.getLogger("schemaloom.workers")
 
 
 def run_workers(service: str = "all", poll_interval: float = 1.0, once: bool = False):
@@ -64,7 +64,7 @@ def run_workers(service: str = "all", poll_interval: float = 1.0, once: bool = F
         pass
 
     logger.info(
-        "Forge Worker runner started (service=%s, poll_interval=%ss, once=%s)",
+        "SchemaLoom Worker runner started (service=%s, poll_interval=%ss, once=%s)",
         service,
         poll_interval,
         once,
@@ -110,7 +110,7 @@ def run_workers(service: str = "all", poll_interval: float = 1.0, once: bool = F
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Forge Distributed Worker Runner")
+    parser = argparse.ArgumentParser(description="SchemaLoom Distributed Worker Runner")
     parser.add_argument(
         "--service",
         choices=["all", "relay", "webhook", "csv"],

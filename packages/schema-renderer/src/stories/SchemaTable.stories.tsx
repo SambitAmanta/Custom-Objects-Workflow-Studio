@@ -74,8 +74,8 @@ const mockRecords: RecordItem[] = [
 ];
 
 export const AdminView = () => (
-  <div style={{ padding: "2rem" }}>
-    <h3>Admin Table View (All Fields Visible)</h3>
+  <div className="p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">Admin Table View (All Fields Visible)</h3>
     <SchemaTable
       schema={invoiceSchema}
       records={mockRecords}
@@ -90,8 +90,8 @@ export const AdminView = () => (
 );
 
 export const EditorMaskedView = () => (
-  <div style={{ padding: "2rem" }}>
-    <h3>Editor Table View (Tax ID Masked with Lock Icon)</h3>
+  <div className="p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">Editor Table View (Tax ID Masked with Lock Icon)</h3>
     <SchemaTable
       schema={invoiceSchema}
       records={mockRecords}
@@ -104,8 +104,8 @@ export const EditorMaskedView = () => (
 );
 
 export const ViewerHiddenView = () => (
-  <div style={{ padding: "2rem" }}>
-    <h3>Viewer Table View (Tax ID Column Completely Hidden)</h3>
+  <div className="p-8">
+    <h3 className="mb-4 text-lg font-bold text-slate-900">Viewer Table View (Tax ID Column Completely Hidden)</h3>
     <SchemaTable
       schema={invoiceSchema}
       records={mockRecords}

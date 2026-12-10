@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for Forge Distributed Workers
+# Multi-stage production Dockerfile for SchemaLoom Distributed Workers
 FROM python:3.11-slim AS builder
 
 WORKDIR /app
@@ -34,8 +34,8 @@ COPY apps /app/apps
 COPY scripts /app/scripts
 
 # Create non-root system user
-RUN useradd -u 1000 -m forgeuser && chown -R forgeuser:forgeuser /app
-USER forgeuser
+RUN useradd -u 1000 -m schemaloomuser && chown -R schemaloomuser:schemaloomuser /app
+USER schemaloomuser
 
 # Run unified worker runner (Relay, Webhook Dispatcher, CSV Exporter)
 CMD ["python", "apps/workers/run_worker.py", "--service", "all", "--interval", "1.0"]

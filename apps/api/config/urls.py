@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 def healthz(request):
     """Liveness probe: verifies process is alive and responding."""
-    return JsonResponse({"status": "ok", "service": "forge-api"}, status=200)
+    return JsonResponse({"status": "ok", "service": "schemaloom-api"}, status=200)
 
 
 def readyz(request):
@@ -53,4 +53,5 @@ urlpatterns = [
     path("api/v1/auth/", include("apps.authentication.urls")),
     path("api/v1/schemas/", include("apps.schemas.urls")),
     path("api/v1/o/", include("apps.records.urls")),
+    path("api/v1/copilot/", include("apps.copilot.urls")),
 ]

@@ -1,4 +1,4 @@
-"""Bootstrap and seed script for Forge demo environment.
+"""Bootstrap and seed script for SchemaLoom demo environment.
 
 Provisions:
 1. Relational database records (PostgreSQL / SQLite):
@@ -28,6 +28,7 @@ import django
 django.setup()
 
 import pymongo
+from apps.authentication.demo import seed_tenant_workspace
 from apps.authentication.models import (
     ApiKey,
     RoleChoices,
@@ -35,16 +36,13 @@ from apps.authentication.models import (
     TenantMembership,
     User,
 )
-from apps.records.services import RecordService
-from apps.schemas.services import SchemaRegistryService
 from apps.webhooks.models import WebhookEndpoint
-from core.repository import TenantScopedRepository
 from django.conf import settings
 
 
 def seed_demo():
     print("=" * 60)
-    print("  FORGE PLATFORM: BOOTSTRAPPING DEMO ENVIRONMENT")
+    print("  SCHEMALOOM PLATFORM: BOOTSTRAPPING DEMO ENVIRONMENT")
     print("=" * 60)
 
     from django.core.management import call_command
@@ -132,166 +130,15 @@ def seed_demo():
         has_mongo = False
 
     if has_mongo:
-        repo = TenantScopedRepository(tenant_id=str(acme.id), mongo_client=mongo_client)
-        schema_service = SchemaRegistryService(repo)
-        record_service = RecordService(repo)
-
-        invoice_schema_data = {
-            "slug": "invoice",
-            "display_name": "Customer Invoice",
-            "fields": [
-                {
-                    "name": "invoice_number",
-                    "label": "Invoice Number",
-                    "type": "text",
-                    "required": True,
-                    "unique": True,
-                },
-                {
-                    "name": "customer_name",
-                    "label": "Customer Name",
-                    "type": "text",
-                    "required": True,
-                },
-                {
-                    "name": "customer_email",
-                    "label": "Customer Email",
-                    "type": "email",
-                    "required": False,
-                },
-                {
-                    "name": "amount",
-                    "label": "Total Amount ($)",
-                    "type": "number",
-                    "required": True,
-                    "validation_rules": {"minimum": 0},
-                },
-                {
-                    "name": "tax_id",
-                    "label": "Confidential Tax ID",
-                    "type": "text",
-                    "required": False,
-                },
-                {
-                    "name": "notes",
-                    "label": "Internal Memo / Notes",
-                    "type": "text",
-                    "required": False,
-                },
-            ],
-            "permissions": {
-                "field_permissions": {
-                    "tax_id": {
-                        "admin": "write",
-                        "editor": "masked",
-                        "viewer": "hidden",
-                    },
-                    "amount": {
-                        "admin": "write",
-                        "editor": "write",
-                        "viewer": "read",
-                    },
-                }
-            },
-            "workflow": {
-                "initial_state": "draft",
-                "states": ["draft", "submitted", "approved", "rejected", "paid"],
-                "transitions": [
-                    {
-                        "name": "submit",
-                        "from_state": "draft",
-                        "to_state": "submitted",
-                        "allowed_roles": ["admin", "editor"],
-                    },
-                    {
-                        "name": "approve",
-                        "from_state": "submitted",
-                        "to_state": "approved",
-                        "allowed_roles": ["admin"],
-                        "condition": {"<=": [{"var": "amount"}, 10000]},
-                    },
-                    {
-                        "name": "reject",
-                        "from_state": "submitted",
-                        "to_state": "rejected",
-                        "allowed_roles": ["admin"],
-                    },
-                    {
-                        "name": "pay",
-                        "from_state": "approved",
-                        "to_state": "paid",
-                        "allowed_roles": ["admin"],
-                    },
-                ],
-            },
-        }
-
-        existing = schema_service.get_latest_published("invoice")
-        if not existing:
-            schema_service.save_draft(invoice_schema_data)
-            published = schema_service.publish("invoice", is_breaking=False)
-            print(f"[+] Published Schema: 'invoice' v{published['version']}")
-        else:
-            print(f"[+] Schema 'invoice' already published at v{existing['version']}")
-
-        sample_invoices = [
-            {
-                "invoice_number": "INV-2026-001",
-                "customer_name": "Stark Logistics",
-                "customer_email": "billing@starklogistics.io",
-                "amount": 2500,
-                "tax_id": "US-99182746",
-                "notes": "Annual cloud enterprise tier subscription.",
-            },
-            {
-                "invoice_number": "INV-2026-002",
-                "customer_name": "Wayne Technologies",
-                "customer_email": "accounts@waynetech.com",
-                "amount": 14500,
-                "tax_id": "US-88271635",
-                "notes": "Hardware rack delivery - requires CFO override approval.",
-            },
-            {
-                "invoice_number": "INV-2026-003",
-                "customer_name": "Cyberdyne Systems",
-                "customer_email": "finance@cyberdyne.ai",
-                "amount": 750,
-                "tax_id": "US-77362514",
-                "notes": "Initial consulting sprint.",
-            },
-            {
-                "invoice_number": "INV-2026-004",
-                "customer_name": "Oscorp Global",
-                "customer_email": "payables@oscorp.org",
-                "amount": 4200,
-                "tax_id": "US-66453423",
-                "notes": "Lab consumables procurement.",
-            },
-            {
-                "invoice_number": "INV-2026-005",
-                "customer_name": "Massive Dynamic",
-                "customer_email": "billing@massivedynamic.com",
-                "amount": 9200,
-                "tax_id": "US-55544332",
-                "notes": "Quarterly analytics license.",
-            },
-        ]
-
-        for inv in sample_invoices:
-            try:
-                rec, replayed = record_service.create_record(
-                    type_slug="invoice",
-                    data=inv,
-                    principal_id="alice@acme.com",
-                    role="admin",
-                    idempotency_key=f"seed-{inv['invoice_number']}",
-                    request_hash=f"hash-{inv['invoice_number']}",
-                )
-                print(
-                    f"[+] Seeded Record: {inv['invoice_number']} (${inv['amount']}) -> State: {rec.get('workflow_state', 'draft')}"
-                )
-            except Exception as e:
-                print(f"[-] Record {inv['invoice_number']} note: {e}")
+        result = seed_tenant_workspace(
+            tenant_id=str(acme.id),
+            principal_id="alice@acme.com",
+            mongo_client=mongo_client,
+        )
+        print(
+            f"[+] Workspace seeded for '{acme.slug}': schema '{result['schema_slug']}' v{result['schema_version']}, "
+            f"{result['records_created']} new record(s) created."
+        )
 
     print("\n" + "=" * 60)
     print("  SEEDING COMPLETE! Credentials for testing:")

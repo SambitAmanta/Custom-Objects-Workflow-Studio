@@ -132,7 +132,7 @@ class TestWebhookDispatcher:
 
         consumer = WebhookDispatcherConsumer(
             mongo_client=self.mongo_client,
-            db_name="forge_tenant_data",
+            db_name="schemaloom_tenant_data",
             http_client=mock_client,
             allow_insecure_http=False,
         )
@@ -166,8 +166,8 @@ class TestWebhookDispatcher:
         assert "tax_id" not in body["record"]["data"]
 
         # Signature header is present and valid
-        assert "X-Forge-Signature" in req.headers
-        sig_header = req.headers["X-Forge-Signature"]
+        assert "X-SchemaLoom-Signature" in req.headers
+        sig_header = req.headers["X-SchemaLoom-Signature"]
         assert sig_header.startswith("t=") and ",v1=" in sig_header
 
     def test_ip_pinning_and_tls_sni_preservation(self, monkeypatch):
@@ -184,7 +184,7 @@ class TestWebhookDispatcher:
         mock_client = httpx.Client(transport=httpx.MockTransport(mock_handler))
         consumer = WebhookDispatcherConsumer(
             mongo_client=self.mongo_client,
-            db_name="forge_tenant_data",
+            db_name="schemaloom_tenant_data",
             http_client=mock_client,
         )
 

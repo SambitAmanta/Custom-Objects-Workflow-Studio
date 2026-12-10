@@ -20,7 +20,7 @@ def test_re2_redos_protection():
 
 
 def test_json_schema_compiler_all_7_types():
-    forge_schema = {
+    schemaloom_schema = {
         "slug": "employee",
         "name": "Employee Record",
         "version": 1,
@@ -75,7 +75,7 @@ def test_json_schema_compiler_all_7_types():
         ],
     }
 
-    compiled = compile_object_type_to_json_schema(forge_schema)
+    compiled = compile_object_type_to_json_schema(schemaloom_schema)
     assert compiled["$schema"] == "http://json-schema.org/draft-07/schema#"
     assert compiled["type"] == "object"
     assert "full_name" in compiled["properties"]

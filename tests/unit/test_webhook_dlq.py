@@ -26,12 +26,12 @@ class TestWebhookRetryAndDLQ:
 
         with mock_aws():
             self.sqs = boto3.client("sqs", region_name="us-east-1")
-            dlq = self.sqs.create_queue(QueueName="forge-webhooks-dlq")
+            dlq = self.sqs.create_queue(QueueName="schemaloom-webhooks-dlq")
             self.dlq_url = dlq["QueueUrl"]
 
             self.tenant = Tenant.objects.create(name="DLQ Corp", slug="dlq-corp")
             self.mongo_client = mongomock.MongoClient()
-            self.db = self.mongo_client["forge_tenant_data"]
+            self.db = self.mongo_client["schemaloom_tenant_data"]
             yield
 
     def test_failing_webhook_retries_and_routes_to_dlq(self):
@@ -55,7 +55,7 @@ class TestWebhookRetryAndDLQ:
 
         consumer = WebhookDispatcherConsumer(
             mongo_client=self.mongo_client,
-            db_name="forge_tenant_data",
+            db_name="schemaloom_tenant_data",
             sqs_client=self.sqs,
             dlq_url=self.dlq_url,
             http_client=mock_client,

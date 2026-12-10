@@ -99,7 +99,7 @@ class UnitOfWork:
         else:
             normalized = str(value).strip().lower()
 
-        server_secret = settings.FORGE_SERVER_SECRET.encode("utf-8")
+        server_secret = settings.SCHEMALOOM_SERVER_SECRET.encode("utf-8")
         return hmac.new(server_secret, normalized.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def run_transaction(self, callback: Callable[[Any], Any]) -> Any:

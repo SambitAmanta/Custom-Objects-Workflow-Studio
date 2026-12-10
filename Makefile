@@ -14,7 +14,7 @@ test:
 	$(PYTEST)
 
 test-fe:
-	npm test --workspace=@forge/schema-renderer
+	npm test --workspace=@schemaloom/schema-renderer
 
 test-all: test test-fe
 

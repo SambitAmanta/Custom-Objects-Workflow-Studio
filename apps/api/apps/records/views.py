@@ -99,7 +99,9 @@ def list_or_create_records(request, type_slug: str):
             )
 
     # GET: List records
-    filters = {k: v for k, v in request.query_params.items() if k.startswith("data.")}
+    filters = {
+        k: v for k, v in request.query_params.items() if k.startswith("data.") or k == "state"
+    }
     sort_param = request.query_params.get("sort", "_id")
     sort_dir = -1 if sort_param.startswith("-") else 1
     sort_field = sort_param.lstrip("+-")

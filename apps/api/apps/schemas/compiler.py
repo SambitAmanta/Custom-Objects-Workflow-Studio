@@ -5,7 +5,7 @@ from apps.schemas.validators import VALID_FIELD_TYPES, validate_regex_pattern
 
 
 def compile_field_to_json_schema(field: dict[str, Any]) -> dict[str, Any]:
-    """Compiles an individual Forge field definition into a JSON Schema property descriptor."""
+    """Compiles an individual SchemaLoom field definition into a JSON Schema property descriptor."""
     field_type = field.get("type")
     if field_type not in VALID_FIELD_TYPES:
         raise ValueError(
@@ -83,7 +83,7 @@ def compile_field_to_json_schema(field: dict[str, Any]) -> dict[str, Any]:
 
 
 def compile_object_type_to_json_schema(schema_doc: dict[str, Any]) -> dict[str, Any]:
-    """Compiles a complete Forge object type definition into a Draft-07 JSON Schema."""
+    """Compiles a complete SchemaLoom object type definition into a Draft-07 JSON Schema."""
     slug = schema_doc.get("slug")
     version = schema_doc.get("version", 1)
     fields = schema_doc.get("fields", [])

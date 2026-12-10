@@ -5,7 +5,7 @@ import uuid
 
 from django.utils.deprecation import MiddlewareMixin
 
-logger = logging.getLogger("forge.structured")
+logger = logging.getLogger("schemaloom.structured")
 
 
 class RequestIDMiddleware(MiddlewareMixin):

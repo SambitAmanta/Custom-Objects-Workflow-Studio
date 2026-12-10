@@ -1,4 +1,4 @@
-# Cost-Optimized Production Docker Compose for Forge ($15–$20/mo Deployment)
+# Cost-Optimized Production Docker Compose for SchemaLoom ($15–$20/mo Deployment)
 # Runs on a single AWS EC2 instance (t4g.small ARM Graviton or t3.small x86)
 # Integrated with MongoDB Atlas M0 (Free 3-node replica set) & AWS SQS/S3 via EC2 IAM Role
 version: "3.8"
@@ -6,27 +6,27 @@ version: "3.8"
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: forge-prod-postgres
+    container_name: schemaloom-prod-postgres
     restart: always
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-forge_prod}
-      POSTGRES_USER: ${POSTGRES_USER:-forge_user}
+      POSTGRES_DB: ${POSTGRES_DB:-schemaloom_prod}
+      POSTGRES_USER: ${POSTGRES_USER:-schemaloom_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-forge_user} -d ${POSTGRES_DB:-forge_prod}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-schemaloom_user} -d ${POSTGRES_DB:-schemaloom_prod}"]
       interval: 5s
       timeout: 5s
       retries: 5
     networks:
-      - forge-internal
+      - schemaloom-internal
 
   api:
     build:
       context: ../..
       dockerfile: apps/api/Dockerfile
-    container_name: forge-prod-api
+    container_name: schemaloom-prod-api
     restart: always
     depends_on:
       postgres:
@@ -34,10 +34,10 @@ services:
     environment:
       DJANGO_DEBUG: "False"
       DJANGO_ALLOWED_HOSTS: "*"
-      DATABASE_URL: "postgres://${POSTGRES_USER:-forge_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-forge_prod}"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-schemaloom_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-schemaloom_prod}"
       MONGO_URI: ${MONGO_URI}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
-      FORGE_SERVER_SECRET: ${FORGE_SERVER_SECRET}
+      SCHEMALOOM_SERVER_SECRET: ${SCHEMALOOM_SERVER_SECRET}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       SQS_OUTBOX_QUEUE_URL: ${SQS_OUTBOX_QUEUE_URL}
@@ -46,34 +46,34 @@ services:
     expose:
       - "8000"
     networks:
-      - forge-internal
+      - schemaloom-internal
 
   workers:
     build:
       context: ../..
       dockerfile: apps/workers/Dockerfile
-    container_name: forge-prod-workers
+    container_name: schemaloom-prod-workers
     restart: always
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       DJANGO_DEBUG: "False"
-      DATABASE_URL: "postgres://${POSTGRES_USER:-forge_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-forge_prod}"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-schemaloom_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-schemaloom_prod}"
       MONGO_URI: ${MONGO_URI}
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
-      FORGE_SERVER_SECRET: ${FORGE_SERVER_SECRET}
+      SCHEMALOOM_SERVER_SECRET: ${SCHEMALOOM_SERVER_SECRET}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       SQS_OUTBOX_QUEUE_URL: ${SQS_OUTBOX_QUEUE_URL}
       SQS_DLQ_QUEUE_URL: ${SQS_DLQ_QUEUE_URL}
       S3_EXPORT_BUCKET_NAME: ${S3_EXPORT_BUCKET_NAME}
     networks:
-      - forge-internal
+      - schemaloom-internal
 
   caddy:
     image: caddy:2.8-alpine
-    container_name: forge-prod-caddy
+    container_name: schemaloom-prod-caddy
     restart: always
     depends_on:
       - api
@@ -89,7 +89,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks:
-      - forge-internal
+      - schemaloom-internal
 
 volumes:
   postgres_prod_data:
@@ -97,5 +97,5 @@ volumes:
   caddy_config:
 
 networks:
-  forge-internal:
+  schemaloom-internal:
     driver: bridge

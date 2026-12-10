@@ -38,7 +38,7 @@ class WebhookDispatcherConsumer(BaseSQSConsumer):
     3. Disabled redirects (allow_redirects=False).
     4. Enforced HTTPS scheme (unless allow_insecure_http is explicitly set for testing).
     5. Egress payload role masking: Masked fields are never leaked to subscriber endpoints.
-    6. Timestamped HMAC-SHA256 signature (X-Forge-Signature: t=...,v1=...) preventing replay.
+    6. Timestamped HMAC-SHA256 signature (X-SchemaLoom-Signature: t=...,v1=...) preventing replay.
     """
 
     def __init__(
@@ -206,8 +206,8 @@ class WebhookDispatcherConsumer(BaseSQSConsumer):
         headers = {
             "Content-Type": "application/json",
             "Host": hostname,
-            "X-Forge-Signature": sig_header,
-            "User-Agent": "Forge-Webhook-Dispatcher/1.0",
+            "X-SchemaLoom-Signature": sig_header,
+            "User-Agent": "SchemaLoom-Webhook-Dispatcher/1.0",
         }
 
         # IP Pinning: Send directly to resolved IP while maintaining Host header and SNI
