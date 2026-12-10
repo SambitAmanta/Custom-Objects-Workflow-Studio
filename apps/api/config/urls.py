@@ -1,5 +1,6 @@
 import logging
 
+from apps.records import views as record_views
 from core.repository import get_mongo_db
 from django.contrib import admin
 from django.db import connection
@@ -53,5 +54,7 @@ urlpatterns = [
     path("api/v1/auth/", include("apps.authentication.urls")),
     path("api/v1/schemas/", include("apps.schemas.urls")),
     path("api/v1/o/", include("apps.records.urls")),
+    path("api/v1/audit/", record_views.workspace_audit_feed, name="workspace-audit-feed"),
+    path("api/v1/webhooks/", include("apps.webhooks.urls")),
     path("api/v1/copilot/", include("apps.copilot.urls")),
 ]

@@ -54,12 +54,26 @@ def list_or_create_types(request):
     return Response({"types": types})
 
 
-@api_view(["GET"])
+@api_view(["GET", "DELETE"])
 def get_type_detail(request, slug: str):
-    """Retrieve schema definition for an object type.
-    Add ?draft=true to retrieve draft if available.
+    """GET: Retrieve schema definition (?draft=true for draft).
+    DELETE: Archive all active draft and published versions for the object slug (Admin only).
     """
     service = _get_service(request)
+
+    if request.method == "DELETE":
+        if not _is_admin(request):
+            return Response(
+                {"detail": "Admin role required to archive object types"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        archived_count = service.archive_object_type(slug)
+        if archived_count == 0:
+            return Response(
+                {"detail": f"Object type '{slug}' not found"}, status=status.HTTP_404_NOT_FOUND
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     include_draft = request.query_params.get("draft", "").lower() in ("true", "1")
 
     if include_draft:

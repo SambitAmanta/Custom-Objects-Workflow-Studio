@@ -168,3 +168,8 @@ class SchemaRegistryService:
         compile_object_type_to_json_schema(published_doc)
 
         return self.get_version(slug, next_version)
+
+    def archive_object_type(self, slug: str) -> int:
+        """Soft-deletes all active drafts and published versions for an object slug."""
+        result = self.repo.soft_delete_many(self.COLLECTION, {"slug": slug})
+        return result.modified_count
