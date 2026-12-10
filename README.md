@@ -361,61 +361,95 @@ Story definitions for isolated component inspection reside in `packages/schema-r
 ## 8. End-to-End Quickstart Guide
 
 ### Prerequisites
-- Docker & Docker Compose (v2.20+)
-- Python 3.11+
-- Node.js 20+ & npm 10+
-- k6 (optional, for load testing)
+- **Docker & Docker Compose** (v2.20+, running)
+- **Python 3.11+**
+- **Node.js 20+** & **npm 10+**
+- **k6** *(optional, for load testing)*
 
-### 1. Configure Environment Secrets
+---
+
+### 1. Clone & Configure Environment Secrets
 ```bash
-cp .env.example .env
+git clone https://github.com/SambitAmanta/Custom_Objects_Workflow_Studio.git
+cd Custom_Objects_Workflow_Studio
 ```
-Ensure `SCHEMALOOM_SERVER_SECRET` (64-char hex) and `JWT_SECRET_KEY` are populated. Add `GEMINI_API_KEY` (from Google AI Studio) to enable live Schema & Workflow Copilot streaming (`GEMINI_MODEL=gemini-3.5-flash-lite`).
+
+Copy the environment template:
+- **macOS / Linux:** `cp .env.example .env`
+- **Windows PowerShell:** `Copy-Item .env.example .env`
+
+`.env.example` works out of the box for local development (`PostgreSQL`, `MongoDB rs0`, `Redis`, and `LocalStack`). To enable live streaming in the embedded **AI Assistant** (`GEMINI_MODEL=gemini-3.5-flash-lite`), add a Google AI Studio key to `GEMINI_API_KEY` in `.env` *(the Studio, REST APIs, and workflows work even without a Gemini key)*.
+
+---
 
 ### 2. Launch Supporting Infrastructure
+Start **PostgreSQL 16**, **MongoDB 7.0** (single-node replica set `rs0` for ACID transactions), **Redis 7**, and **LocalStack** (`SQS` + `S3`):
 ```bash
-# Starts PostgreSQL 16, MongoDB 7.0 Replica Set rs0, Redis 7, and LocalStack (SQS/S3)
-make up
+docker compose -f infra/docker/docker-compose.yml up -d
 ```
 
-### 3. Bootstrap Backend & Seed Demo Environment
-```bash
-# Set up Python virtual environment
-cd apps/api
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cd ../..
+---
 
-# Runs database migrations and seeds demo tenants, users, schemas, and records
-make demo
+### 3. Install Backend Dependencies, Migrate & Seed Demo Data
+Create an isolated virtual environment inside `apps/api/.venv` and run database migrations + demo seeding:
+
+**Windows (PowerShell):**
+```powershell
+python -m venv apps/api/.venv
+.\apps\api\.venv\Scripts\python.exe -m pip install -r apps/api/requirements.txt
+.\apps\api\.venv\Scripts\python.exe apps/api/manage.py migrate
+.\apps\api\.venv\Scripts\python.exe scripts/seed_demo.py
 ```
-*Demo credentials provisioned (Local Development Only):*
-- **Tenant**: `acme-corp`
+
+**macOS / Linux:**
+```bash
+python3 -m venv apps/api/.venv
+./apps/api/.venv/bin/python -m pip install -r apps/api/requirements.txt
+./apps/api/.venv/bin/python apps/api/manage.py migrate
+./apps/api/.venv/bin/python scripts/seed_demo.py
+```
+
+*(Note: Using the `.venv` Python binary directly avoids `ModuleNotFoundError: No module named 'django'` if multiple Python installations exist on your machine.)*
+
+*Seeded Demo Credentials (Local Development Only):*
+- **Workspace**: `acme-corp` (`Acme Corp`)
 - **Admin**: `alice@acme.com` / `password123`
 - **Editor**: `bob@acme.com` / `password123`
 - **Viewer**: `charlie@acme.com` / `password123`
-- **API Key**: `sl_84485ad9_***`
-- **Webhook**: `https://httpbin.org/post` (Viewer role, masked egress)
+- **Seeded Webhook**: `https://httpbin.org/post` (`viewer`-role masked egress)
 
-### 4. Start Control Plane API & Distributed Workers
-In separate terminals:
+---
+
+### 4. Start API, Studio Frontend & Optional Background Workers
+Open **2 terminals** (or **3 terminals** if testing async outbox/webhooks/S3 exports):
+
+1. **Terminal 1 — Django Control & Data Plane API (`http://localhost:8000`):**
+   - **Windows:** `.\apps\api\.venv\Scripts\python.exe apps/api/manage.py runserver 0.0.0.0:8000`
+   - **macOS / Linux:** `./apps/api/.venv/bin/python apps/api/manage.py runserver 0.0.0.0:8000`
+
+2. **Terminal 2 — React Web Studio (`http://localhost:3000`):**
+   ```bash
+   npm install
+   npm run dev --workspace=schemaloom-web-studio
+   ```
+   *(Vite automatically proxies `/api/*` requests to `http://localhost:8000`.)*
+
+3. **Terminal 3 — Outbox Relay & SQS Workers *(Optional for Local UI Exploration)*:**
+   - **Windows:** `.\apps\api\.venv\Scripts\python.exe apps/workers/run_worker.py --service all`
+   - **macOS / Linux:** `./apps/api/.venv/bin/python apps/workers/run_worker.py --service all`
+
+   > **When do you need Terminal 3?**
+   > All UI features, REST CRUD APIs, ETag concurrency, workflows, audit timelines, client CSV export, Settings, and AI Assistant work completely with **only Terminals 1 & 2**. Terminal 3 runs the asynchronous **Outbox Relay** (moves events from MongoDB `outbox` to LocalStack SQS) and the **Webhook Dispatcher / S3 CSV Exporter** consumers. If skipped, events remain safely persisted in MongoDB `outbox` and drain automatically whenever you start the worker process.
+
+Open **[http://localhost:3000](http://localhost:3000)** in your browser:
+- Click **Launch Demo Sandbox** for an instant isolated tenant with 1-click `Admin / Editor / Viewer` role switching,
+- Click **Create Account** to sign up with a real multi-tenant workspace, or
+- Sign in with `alice@acme.com` / `password123`.
+
+To tear down containers later:
 ```bash
-# Start Django API server on :8000
-make run
-
-# Start Outbox Relay and SQS Consumers (Webhook Dispatcher & CSV Exporter)
-make workers
+docker compose -f infra/docker/docker-compose.yml down
 ```
-
-### 5. Launch React Web Studio
-```bash
-# Install dependencies, compile renderer, and launch Vite dev server
-npm install
-npm run build
-npm run dev --workspace=schemaloom-web-studio
-```
-Open **[http://localhost:3000](http://localhost:3000)** to launch the Studio. Click **Launch Demo Sandbox** (or sign in as `alice@acme.com`), switch between `Admin`, `Editor`, and `Viewer` roles in the sidebar to observe live field masking and workflow actions, and test the **AI Assistant** drawer.
 
 ---
 
