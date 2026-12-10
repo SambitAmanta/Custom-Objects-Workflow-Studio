@@ -7,6 +7,7 @@ from apps.records.services import (
 )
 from core.idempotency import IdempotencyManager, IdempotencyPayloadMismatchError
 from core.repository import TenantScopedRepository
+from core.unit_of_work import UnitOfWork
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -18,13 +19,6 @@ def _get_service(request) -> RecordService:
         raise PermissionError("Authenticated tenant context is required")
     repo = TenantScopedRepository(tenant_id=principal.tenant_id)
     return RecordService(repo)
-
-
-def _get_principal_info(request) -> tuple[str, str]:
-    principal = getattr(request, "auth", None)
-    principal_id = getattr(principal, "id", "anonymous")
-    role = getattr(principal, "role", "viewer")
-    return principal_id, role
 
 
 def _get_principal_info(request) -> tuple[str, str]:
@@ -225,3 +219,52 @@ def record_detail(request, type_slug: str, record_id: str):
                 {"detail": str(e)},
                 status=status.HTTP_412_PRECONDITION_FAILED,
             )
+
+
+@api_view(["GET"])
+def record_activity(request, type_slug: str, record_id: str):
+    """List chronological audit trail events for a single record within the active tenant."""
+    service = _get_service(request)
+    _, role = _get_principal_info(request)
+
+    existing = service.repo.find_with_deleted(
+        UnitOfWork.RECORDS_COLLECTION,
+        {"_id": record_id, "type": type_slug},
+    )
+    if not existing:
+        return Response(
+            {"detail": f"Record '{record_id}' not found"}, status=status.HTTP_404_NOT_FOUND
+        )
+
+    try:
+        limit = int(request.query_params.get("limit", 50))
+    except ValueError:
+        limit = 50
+
+    events = service.list_audit_events(
+        type_slug=type_slug,
+        record_id=record_id,
+        role=role,
+        limit=limit,
+    )
+    return Response({"events": events})
+
+
+@api_view(["GET"])
+def workspace_audit_feed(request):
+    """List recent workspace-wide audit activity scoped to the active tenant."""
+    service = _get_service(request)
+    _, role = _get_principal_info(request)
+    type_slug = str(request.query_params.get("type") or "").strip() or None
+
+    try:
+        limit = int(request.query_params.get("limit", 50))
+    except ValueError:
+        limit = 50
+
+    events = service.list_audit_events(
+        type_slug=type_slug,
+        role=role,
+        limit=limit,
+    )
+    return Response({"events": events})

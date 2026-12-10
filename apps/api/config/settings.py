@@ -125,7 +125,7 @@ REST_FRAMEWORK = {
         "apps.authentication.authentication.ApiKeyAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.IsAuthenticated",
+        "apps.authentication.authentication.IsTenantAuthenticated",
     ],
     "DEFAULT_THROTTLE_CLASSES": [
         "core.throttling.TenantRateThrottle",

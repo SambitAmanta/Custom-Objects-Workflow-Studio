@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import transaction
+from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import permissions, status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -189,8 +190,9 @@ def switch_demo_role(request):
 @api_view(["GET"])
 def list_user_tenants(request):
     """List all tenants the authenticated user belongs to."""
-    if not request.user or not request.user.is_authenticated:
-        return Response({"detail": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
+    principal, err = _require_human_principal(request)
+    if err:
+        return err
 
     memberships = TenantMembership.objects.filter(
         user=request.user, tenant__is_active=True
@@ -281,14 +283,9 @@ def register_user(request):
 @api_view(["POST"])
 def refresh_token(request):
     """Issues a fresh short-lived JWT for an authenticated non-API-key user session."""
-    principal = getattr(request, "auth", None)
-    if not principal or not request.user or not request.user.is_authenticated:
-        return Response({"detail": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
-    if getattr(principal, "is_api_key", False):
-        return Response(
-            {"detail": "Token refresh is unavailable for API key principals"},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+    principal, err = _require_human_principal(request)
+    if err:
+        return err
 
     membership = (
         TenantMembership.objects.filter(
@@ -311,14 +308,9 @@ def refresh_token(request):
 @api_view(["POST"])
 def switch_tenant(request):
     """Switches the authenticated user into another tenant workspace they belong to."""
-    principal = getattr(request, "auth", None)
-    if not principal or not request.user or not request.user.is_authenticated:
-        return Response({"detail": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
-    if getattr(principal, "is_api_key", False):
-        return Response(
-            {"detail": "Workspace switching is unavailable for API keys"},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+    principal, err = _require_human_principal(request)
+    if err:
+        return err
 
     target_tenant_id = str(request.data.get("tenant_id") or "").strip()
     if not target_tenant_id:
@@ -345,14 +337,9 @@ def switch_tenant(request):
 @api_view(["POST"])
 def create_workspace(request):
     """Creates a new tenant workspace owned by the authenticated user and switches to it."""
-    principal = getattr(request, "auth", None)
-    if not principal or not request.user or not request.user.is_authenticated:
-        return Response({"detail": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
-    if getattr(principal, "is_api_key", False):
-        return Response(
-            {"detail": "Workspace creation is unavailable for API keys"},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+    principal, err = _require_human_principal(request)
+    if err:
+        return err
 
     name = str(request.data.get("name") or "").strip()
     seed_starter = bool(request.data.get("seed_starter", False))
@@ -385,16 +372,278 @@ def create_workspace(request):
     return Response(_issue_jwt_response(request.user, membership), status=status.HTTP_201_CREATED)
 
 
+def _require_human_principal(request, require_admin: bool = False):
+    """Validate an authenticated non-API-key user principal and optional Admin role."""
+    principal = getattr(request, "auth", None)
+    if not principal:
+        return None, Response(
+            {"detail": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED
+        )
+    if getattr(principal, "is_api_key", False):
+        return None, Response(
+            {"detail": "Endpoint unavailable for machine API keys"},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    if not request.user or not request.user.is_authenticated:
+        return None, Response(
+            {"detail": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED
+        )
+    if require_admin and principal.role != RoleChoices.ADMIN:
+        return None, Response(
+            {"detail": "Admin role required for this action"},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return principal, None
+
+
+def _serialize_member(membership: TenantMembership, current_user_id: str) -> dict:
+    return {
+        "id": str(membership.id),
+        "user_id": str(membership.user_id),
+        "email": membership.user.email,
+        "full_name": membership.user.full_name,
+        "role": membership.role,
+        "is_default": membership.is_default,
+        "is_self": str(membership.user_id) == current_user_id,
+        "joined_at": membership.created_at.isoformat(),
+    }
+
+
+def _serialize_api_key(api_key: ApiKey, raw_secret: str | None = None) -> dict:
+    payload = {
+        "id": str(api_key.id),
+        "name": api_key.name,
+        "key_prefix": api_key.key_prefix,
+        "role": api_key.role,
+        "created_at": api_key.created_at.isoformat(),
+        "expires_at": api_key.expires_at.isoformat() if api_key.expires_at else None,
+        "revoked_at": api_key.revoked_at.isoformat() if api_key.revoked_at else None,
+        "is_active": api_key.is_valid,
+    }
+    if raw_secret is not None:
+        payload["api_key"] = raw_secret
+    return payload
+
+
+@api_view(["PATCH"])
+def update_profile(request):
+    """Update the authenticated user's display profile."""
+    _, err = _require_human_principal(request)
+    if err:
+        return err
+
+    if "full_name" not in request.data:
+        return Response({"detail": "full_name is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    full_name = str(request.data.get("full_name") or "").strip()[:255]
+    request.user.full_name = full_name
+    request.user.save(update_fields=["full_name"])
+
+    return Response(
+        {
+            "user_id": str(request.user.id),
+            "email": request.user.email,
+            "full_name": request.user.full_name,
+        }
+    )
+
+
 @api_view(["POST"])
-def create_api_key(request):
-    """Create a new machine-to-machine API key for the active tenant (Admin only)."""
+def change_password(request):
+    """Change password after verifying the user's current password."""
+    _, err = _require_human_principal(request)
+    if err:
+        return err
+
+    current_password = str(request.data.get("current_password") or "")
+    new_password = str(request.data.get("new_password") or "")
+
+    if not current_password or not new_password:
+        return Response(
+            {"detail": "current_password and new_password are required"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not request.user.check_password(current_password):
+        return Response(
+            {"detail": "Current password is incorrect"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if len(new_password) < 8:
+        return Response(
+            {"detail": "New password must be at least 8 characters long"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    request.user.set_password(new_password)
+    request.user.save(update_fields=["password"])
+    return Response({"detail": "Password updated successfully"})
+
+
+@api_view(["PATCH"])
+def update_workspace(request):
+    """Rename the active tenant workspace (Admin only)."""
+    principal, err = _require_human_principal(request, require_admin=True)
+    if err:
+        return err
+
+    name = str(request.data.get("name") or "").strip()
+    if len(name) < 2:
+        return Response(
+            {"detail": "Workspace name must be at least 2 characters"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    tenant = Tenant.objects.get(id=principal.tenant_id)
+    tenant.name = name[:255]
+    tenant.save(update_fields=["name", "updated_at"])
+
+    return Response(
+        {
+            "id": str(tenant.id),
+            "name": tenant.name,
+            "slug": tenant.slug,
+            "is_demo": tenant.is_demo,
+        }
+    )
+
+
+@api_view(["GET", "POST"])
+def list_or_invite_members(request):
+    """List workspace members or add an existing user account to the active tenant (Admin write)."""
+    if request.method == "GET":
+        principal, err = _require_human_principal(request, require_admin=False)
+        if err:
+            return err
+        memberships = (
+            TenantMembership.objects.filter(tenant_id=principal.tenant_id, user__is_active=True)
+            .select_related("user")
+            .order_by("created_at")
+        )
+        return Response(
+            {"members": [_serialize_member(m, str(request.user.id)) for m in memberships]}
+        )
+
+    principal, err = _require_human_principal(request, require_admin=True)
+    if err:
+        return err
+
+    email = str(request.data.get("email") or "").strip().lower()
+    role = str(request.data.get("role") or RoleChoices.EDITOR).strip().lower()
+
+    if not email:
+        return Response({"detail": "Email is required"}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        validate_email(email)
+    except DjangoValidationError:
+        return Response(
+            {"detail": "Please enter a valid email address"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if role not in RoleChoices.values:
+        return Response(
+            {"detail": f"Invalid role. Choices: {RoleChoices.values}"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    target_user = User.objects.filter(email__iexact=email, is_active=True).first()
+    if not target_user:
+        return Response(
+            {
+                "detail": (
+                    "No registered user account found for that email. "
+                    "Ask them to register an account first."
+                )
+            },
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    if TenantMembership.objects.filter(user=target_user, tenant_id=principal.tenant_id).exists():
+        return Response(
+            {"detail": "User is already a member of this workspace"},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    membership = TenantMembership.objects.create(
+        user=target_user,
+        tenant_id=principal.tenant_id,
+        role=role,
+        is_default=False,
+    )
+    return Response(
+        _serialize_member(membership, str(request.user.id)),
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(["PATCH", "DELETE"])
+def member_detail(request, membership_id: str):
+    """Update a member's role or remove them from the workspace (Admin only, protects last Admin)."""
+    principal, err = _require_human_principal(request, require_admin=True)
+    if err:
+        return err
+
+    membership = (
+        TenantMembership.objects.select_related("user")
+        .filter(id=membership_id, tenant_id=principal.tenant_id)
+        .first()
+    )
+    if not membership:
+        return Response({"detail": "Member not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    has_other_admin = (
+        TenantMembership.objects.filter(
+            tenant_id=principal.tenant_id,
+            role=RoleChoices.ADMIN,
+            user__is_active=True,
+        )
+        .exclude(id=membership.id)
+        .exists()
+    )
+
+    if request.method == "PATCH":
+        new_role = str(request.data.get("role") or "").strip().lower()
+        if new_role not in RoleChoices.values:
+            return Response(
+                {"detail": f"Invalid role. Choices: {RoleChoices.values}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if (
+            membership.role == RoleChoices.ADMIN
+            and new_role != RoleChoices.ADMIN
+            and not has_other_admin
+        ):
+            return Response(
+                {"detail": "Workspace must retain at least one Admin"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        membership.role = new_role
+        membership.save(update_fields=["role", "updated_at"])
+        return Response(_serialize_member(membership, str(request.user.id)))
+
+    if membership.role == RoleChoices.ADMIN and not has_other_admin:
+        return Response(
+            {"detail": "Cannot remove the last Admin from the workspace"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    membership.delete()
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(["GET", "POST"])
+def list_or_create_api_keys(request):
+    """List tenant API key metadata or mint a new machine-to-machine API key (Admin only)."""
     principal = getattr(request, "auth", None)
     if not principal or principal.role != RoleChoices.ADMIN:
         return Response(
-            {"detail": "Admin role required to create API keys"}, status=status.HTTP_403_FORBIDDEN
+            {"detail": "Admin role required to manage API keys"}, status=status.HTTP_403_FORBIDDEN
         )
 
-    name = request.data.get("name")
+    if request.method == "GET":
+        keys = ApiKey.objects.filter(tenant_id=principal.tenant_id).order_by("-created_at")
+        return Response({"api_keys": [_serialize_api_key(k) for k in keys]})
+
+    name = str(request.data.get("name") or "").strip()
     role = request.data.get("role", RoleChoices.EDITOR)
     if not name:
         return Response({"detail": "Key name is required"}, status=status.HTTP_400_BAD_REQUEST)
@@ -406,16 +655,27 @@ def create_api_key(request):
         )
 
     tenant = Tenant.objects.get(id=principal.tenant_id)
-    api_key, raw_secret = ApiKey.generate(tenant=tenant, name=name, role=role)
-
+    api_key, raw_secret = ApiKey.generate(tenant=tenant, name=name[:100], role=role)
     return Response(
-        {
-            "id": str(api_key.id),
-            "name": api_key.name,
-            "key_prefix": api_key.key_prefix,
-            "role": api_key.role,
-            "api_key": raw_secret,  # Shown only once!
-            "created_at": api_key.created_at.isoformat(),
-        },
-        status=status.HTTP_201_CREATED,
+        _serialize_api_key(api_key, raw_secret=raw_secret), status=status.HTTP_201_CREATED
     )
+
+
+@api_view(["DELETE"])
+def revoke_api_key(request, key_id: str):
+    """Revoke an existing tenant API key immediately (Admin only)."""
+    principal = getattr(request, "auth", None)
+    if not principal or principal.role != RoleChoices.ADMIN:
+        return Response(
+            {"detail": "Admin role required to revoke API keys"}, status=status.HTTP_403_FORBIDDEN
+        )
+
+    api_key = ApiKey.objects.filter(id=key_id, tenant_id=principal.tenant_id).first()
+    if not api_key:
+        return Response({"detail": "API key not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    if api_key.revoked_at is None:
+        api_key.revoked_at = timezone.now()
+        api_key.save(update_fields=["revoked_at"])
+
+    return Response(_serialize_api_key(api_key))

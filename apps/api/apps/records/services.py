@@ -589,3 +589,57 @@ class RecordService:
             "next_cursor": next_cursor,
             "has_next": has_next,
         }
+
+    def list_audit_events(
+        self,
+        type_slug: str | None = None,
+        record_id: str | None = None,
+        role: str = "viewer",
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Lists tenant-scoped audit events while stripping hidden field names for the caller role."""
+        query: dict[str, Any] = {}
+        if type_slug:
+            query["type"] = type_slug
+        if record_id:
+            query["record_id"] = record_id
+
+        cursor = (
+            self.repo.find(UnitOfWork.AUDIT_COLLECTION, query)
+            .sort([("timestamp", -1), ("_id", -1)])
+            .limit(max(1, min(limit, 100)))
+        )
+        events = list(cursor)
+        schema_cache: dict[str, dict[str, Any]] = {}
+        results: list[dict[str, Any]] = []
+
+        for ev in events:
+            ev_type = ev.get("type", "")
+            if ev_type and ev_type not in schema_cache:
+                schema_cache[ev_type] = self.schema_service.get_latest_published(ev_type) or {}
+            schema = schema_cache.get(ev_type, {})
+
+            raw_changed = ev.get("changed_fields") or []
+            safe_changed = [
+                fname
+                for fname in raw_changed
+                if not schema
+                or FieldPermissionManager.get_field_permission(schema, fname, role) != "hidden"
+            ]
+            entry = {
+                "id": str(ev.get("_id", ev.get("event_id", ""))),
+                "event_id": ev.get("event_id", ""),
+                "type": ev_type,
+                "record_id": ev.get("record_id", ""),
+                "version": ev.get("version"),
+                "action": ev.get("action", ""),
+                "principal_id": ev.get("principal_id", ""),
+                "changed_fields": safe_changed,
+                "timestamp": ev.get("timestamp") or ev.get("created_at"),
+            }
+            for wf_key in ("transition", "from_state", "to_state"):
+                if wf_key in ev:
+                    entry[wf_key] = ev[wf_key]
+            results.append(entry)
+
+        return results

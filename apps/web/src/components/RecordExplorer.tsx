@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   AlertCircle,
   Check,
   CheckCircle2,
+  Clock,
   Download,
   Layers,
+  Loader2,
   Plus,
   RefreshCw,
   Search,
@@ -23,13 +26,14 @@ import {
   WorkflowActions,
   WorkflowTransition,
 } from "@schemaloom/schema-renderer";
-import { api } from "../api/client";
+import { api, AuditEventItem } from "../api/client";
 
 interface RecordExplorerProps {
   schema: ObjectSchema;
   role: UserRole;
   availableSchemas?: ObjectSchema[];
   onAskCopilot?: (prompt: string) => void;
+  onToast?: (type: "success" | "error" | "info", text: string) => void;
 }
 
 const FINAL_STATES = new Set([
@@ -91,6 +95,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
   role,
   availableSchemas = [],
   onAskCopilot,
+  onToast,
 }) => {
   const [records, setRecords] = useState<RecordItem[]>([]);
   const [referenceOptions, setReferenceOptions] = useState<
@@ -115,6 +120,9 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
   const [csvExported, setCsvExported] = useState(false);
 
   const [selectedRecord, setSelectedRecord] = useState<RecordItem | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<"details" | "activity">("details");
+  const [activityEvents, setActivityEvents] = useState<AuditEventItem[]>([]);
+  const [isLoadingActivity, setIsLoadingActivity] = useState(false);
   const [transitions, setTransitions] = useState<WorkflowTransition[]>([]);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -127,11 +135,14 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
   const [createError, setCreateError] = useState<string | null>(null);
 
   const fetchRecords = useCallback(
-    async (cursor?: string) => {
+    async (cursor?: string, stateOverride?: string) => {
       setIsLoading(true);
       setError(null);
+      const activeState = stateOverride ?? statusFilter;
       try {
-        const res = await api.listRecords(schema.slug, cursor);
+        const res = await api.listRecords(schema.slug, cursor, {
+          state: activeState !== "all" ? activeState : undefined,
+        });
         setRecords(res.records || []);
         setNextCursor(res.next_cursor);
         setHasNext(Boolean(res.has_next && res.next_cursor));
@@ -141,17 +152,19 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
         setIsLoading(false);
       }
     },
-    [schema.slug]
+    [schema.slug, statusFilter]
   );
 
   useEffect(() => {
     setSelectedRecord(null);
+    setInspectorTab("details");
+    setActivityEvents([]);
     setSearchQuery("");
     setStatusFilter("all");
     setCursorStack([]);
     setCurrentCursor(undefined);
-    void fetchRecords(undefined);
-  }, [fetchRecords, role]);
+    void fetchRecords(undefined, "all");
+  }, [schema.slug, role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const targetSlugs = Array.from(
@@ -230,11 +243,31 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
     }
   };
 
+  const loadActivity = async (recId: string) => {
+    setIsLoadingActivity(true);
+    try {
+      const items = await api.listRecordActivity(schema.slug, recId);
+      setActivityEvents(items);
+    } catch {
+      setActivityEvents([]);
+    } finally {
+      setIsLoadingActivity(false);
+    }
+  };
+
   const handleRowClick = async (rec: RecordItem) => {
     setSelectedRecord(rec);
+    setInspectorTab("details");
     setInspectorError(null);
     setConfirmDelete(false);
-    await loadTransitions(rec.id);
+    await Promise.all([loadTransitions(rec.id), loadActivity(rec.id)]);
+  };
+
+  const handleStatusFilterChange = (nextStatus: string) => {
+    setStatusFilter(nextStatus);
+    setCursorStack([]);
+    setCurrentCursor(undefined);
+    void fetchRecords(undefined, nextStatus);
   };
 
   const handleSort = (field: string) => {
@@ -375,6 +408,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
       await api.createRecord(schema.slug, data);
       setIsCreateOpen(false);
       await fetchRecords(currentCursor);
+      onToast?.("success", `${schema.name} created.`);
     } catch (err: any) {
       setCreateError(err?.message || "Could not create entry. Please review your fields.");
     } finally {
@@ -395,7 +429,8 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
       );
       setSelectedRecord(updated);
       await fetchRecords(currentCursor);
-      await loadTransitions(updated.id);
+      await Promise.all([loadTransitions(updated.id), loadActivity(updated.id)]);
+      onToast?.("success", `${schema.name} changes saved.`);
     } catch (err: any) {
       if (String(err?.message || "").includes("412")) {
         setInspectorError(
@@ -421,7 +456,8 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
       );
       setSelectedRecord(updated);
       await fetchRecords(currentCursor);
-      await loadTransitions(updated.id);
+      await Promise.all([loadTransitions(updated.id), loadActivity(updated.id)]);
+      onToast?.("success", `Stage moved to ${formatStateLabel(updated.state)}.`);
     } catch (err: any) {
       setInspectorError(err?.message || `Action "${transitionName}" is blocked by a rule or role.`);
     } finally {
@@ -438,6 +474,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
       setSelectedRecord(null);
       setConfirmDelete(false);
       await fetchRecords(currentCursor);
+      onToast?.("info", `${schema.name} entry deleted.`);
     } catch (err: any) {
       setInspectorError(err?.message || "Failed to delete entry.");
     } finally {
@@ -464,7 +501,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
             </span>
             <Layers className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
           </div>
-          <p className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
             {kpis.totalCount}
           </p>
         </div>
@@ -476,7 +513,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
             </span>
             <span className="h-2.5 w-2.5 rounded-full bg-amber-400 ring-4 ring-amber-400/20" />
           </div>
-          <p className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
             {kpis.pendingCount}
           </p>
         </div>
@@ -488,7 +525,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
             </span>
             <ShieldCheck className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
           </div>
-          <p className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-slate-900 dark:text-white">
             {kpis.metricValue}
           </p>
         </div>
@@ -520,9 +557,9 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => fetchRecords(currentCursor)}
+              onClick={() => void fetchRecords(currentCursor)}
               title="Refresh entries"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} />
               <span>Refresh</span>
@@ -532,7 +569,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
               type="button"
               onClick={handleExportCsv}
               disabled={filteredRecords.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               {csvExported ? (
                 <>
@@ -554,7 +591,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
                   setCreateError(null);
                   setIsCreateOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-indigo-700 dark:bg-indigo-500 dark:hover:bg-indigo-400"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>New Entry</span>
@@ -567,38 +604,35 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
           </div>
         </div>
 
-        {/* Status Filter Pills */}
+        {/* Server-Backed Status Filter Pills */}
         {allStatuses.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800/80">
-            <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <span className="mr-1 text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
               Stage:
             </span>
             <button
               type="button"
-              onClick={() => setStatusFilter("all")}
+              onClick={() => handleStatusFilterChange("all")}
               className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${statusFilter === "all"
                 ? "bg-indigo-600 text-white dark:bg-indigo-500"
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                 }`}
             >
-              All ({records.length})
+              All
             </button>
             {allStatuses.map((st) => {
-              const count = records.filter(
-                (r) => (r.state || "").toLowerCase() === st.toLowerCase()
-              ).length;
               const active = statusFilter.toLowerCase() === st.toLowerCase();
               return (
                 <button
                   key={st}
                   type="button"
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => handleStatusFilterChange(st)}
                   className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${active
                     ? "bg-indigo-600 text-white dark:bg-indigo-500"
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                     }`}
                 >
-                  {formatStateLabel(st)} ({count})
+                  {formatStateLabel(st)}
                 </button>
               );
             })}
@@ -654,10 +688,10 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
           <div className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0D1322]">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                   {schema.name} Details
                 </p>
-                <h3 className="mt-0.5 text-lg font-bold text-slate-900 dark:text-white">
+                <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
                   {getRecordTitle(schema, selectedRecord, role)}
                 </h3>
               </div>
@@ -670,6 +704,94 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
               </button>
             </div>
 
+            <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50/60 px-6 py-2 dark:border-slate-800 dark:bg-slate-900/40">
+              <button
+                type="button"
+                onClick={() => setInspectorTab("details")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  inspectorTab === "details"
+                    ? "bg-white text-indigo-700 shadow-2xs dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                Details &amp; Fields
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab("activity")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  inspectorTab === "activity"
+                    ? "bg-white text-indigo-700 shadow-2xs dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>Activity History</span>
+                {activityEvents.length > 0 && (
+                  <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                    {activityEvents.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {inspectorTab === "activity" ? (
+              <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
+                {isLoadingActivity ? (
+                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
+                    <span>Loading audit trail...</span>
+                  </div>
+                ) : activityEvents.length === 0 ? (
+                  <p className="py-10 text-center text-xs font-normal text-slate-500 dark:text-slate-400">
+                    No activity recorded for this entry yet.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {activityEvents.map((ev) => (
+                      <div
+                        key={ev.event_id || ev.id}
+                        className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-900/60"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-medium capitalize text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                              {ev.action}
+                            </span>
+                            {ev.version ? (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                v{ev.version}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-400">
+                            <Clock className="h-3 w-3" />
+                            {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : "—"}
+                          </span>
+                        </div>
+                        {ev.from_state && ev.to_state && (
+                          <p className="mt-2 font-medium text-slate-700 dark:text-slate-200">
+                            {formatStateLabel(ev.from_state)} → {formatStateLabel(ev.to_state)}
+                          </p>
+                        )}
+                        {ev.changed_fields && ev.changed_fields.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {ev.changed_fields.map((fname) => (
+                              <span
+                                key={fname}
+                                className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700"
+                              >
+                                {fname}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
             <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
               {/* Visual Workflow Stepper */}
               {workflowStates.length > 0 && (
@@ -790,6 +912,7 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
                 </div>
               )}
             </div>
+            )}
           </div>
         </div>
       )}
@@ -806,10 +929,10 @@ export const RecordExplorer: React.FC<RecordExplorerProps> = ({
           <div className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-[#0D1322]">
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                   {schema.name}
                 </p>
-                <h3 className="mt-0.5 text-lg font-bold text-slate-900 dark:text-white">
+                <h3 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
                   Create New Entry
                 </h3>
               </div>
