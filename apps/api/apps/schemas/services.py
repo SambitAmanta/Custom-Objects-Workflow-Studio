@@ -1,6 +1,7 @@
 from typing import Any
 
 import pymongo
+from apps.copilot.cache import CopilotSchemaCache
 from apps.schemas.compat_checker import CompatibilityChecker
 from apps.schemas.compiler import compile_object_type_to_json_schema
 from apps.schemas.validators import VALID_FIELD_TYPES, validate_regex_pattern
@@ -166,10 +167,13 @@ class SchemaRegistryService:
 
         # Pre-compile JSON Schema to verify compilation
         compile_object_type_to_json_schema(published_doc)
+        CopilotSchemaCache.bump_version(self.repo.tenant_id)
 
         return self.get_version(slug, next_version)
 
     def archive_object_type(self, slug: str) -> int:
         """Soft-deletes all active drafts and published versions for an object slug."""
         result = self.repo.soft_delete_many(self.COLLECTION, {"slug": slug})
+        if result.modified_count:
+            CopilotSchemaCache.bump_version(self.repo.tenant_id)
         return result.modified_count
