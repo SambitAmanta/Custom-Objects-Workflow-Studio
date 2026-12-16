@@ -12,37 +12,40 @@
 [![LangGraph + Gemini](https://img.shields.io/badge/AI%20Copilot-LangGraph%20%2B%20Gemini-8B5CF6.svg)](https://ai.google.dev/)
 [![Redis 7](https://img.shields.io/badge/Redis-7-DC382D.svg)](https://redis.io/)
 
-> **Tenants define their own polymorphic object types (fields, validation rules, relationships, state machines) via the Visual Studio or an embedded LangGraph + Gemini AI Copilot. The platform compiles that single schema into versioned, validated REST APIs, Tailwind UI forms, and tables—enforcing strict tenant isolation, single-transaction idempotency, optimistic concurrency, human-in-the-loop AI governance, and resilient asynchronous side effects.**
+> **Tenants define custom business objects (fields, validations, object references, state machines, and role-based privacy rules) in the Visual Studio or via an embedded LangGraph + Gemini AI Copilot. SchemaLoom compiles one schema into versioned REST APIs, validated forms and tables, and workflow endpoints—backed by multi-user RBAC, revocable API keys, single-transaction idempotency, ETag optimistic concurrency, SSRF-hardened webhooks, and Redis-cached AI execution.**
+
+**Quick Navigation:** [System Architecture](#1-system-architecture) · [Product Capabilities](#2-core-product-capabilities) · [Reliability Guarantees](#3-distributed-reliability-guarantees) · [Test Matrix (79 Tests)](#4-test-suite--reliability-matrix) · [k6 Benchmarks](#5-performance-profile--k6-load-test-benchmarks) · [Quickstart](#8-end-to-end-quickstart-guide)
 
 ---
 
 ## 1. System Architecture
 
 ```
-React Studio App (apps/web + Tailwind CSS v4) + @schemaloom/schema-renderer
+React 19 Studio (apps/web + Tailwind CSS v4) + @schemaloom/schema-renderer
                  │          │
                  │          └─▶ SSE Stream (/api/v1/copilot/*) ──▶ LangGraph StateGraph + Google GenAI
                  │                                                   • TenantScopedMongoCheckpointer
-                 ▼  (Bearer JWT / ApiKey + X-Tenant-Id)              • Read/Write HITL interrupt() Gates
-        Django / DRF Control Plane (apps/api)                        • Redis Session Quota (20 msgs/hr)
+                 ▼  (Bearer JWT / X-Api-Key + X-Tenant-Id)           • Read & HITL interrupt() Gates
+        Django 5.1 / DRF Control Plane (apps/api)                    • Redis FAQ & O(1) Schema Cache
         ┌────────────────────────────────────────────────────────┐
+        │  • Auth, Workspaces, Teams, API Keys, Webhook CRUD     │
         │  • TenantRateThrottle + Redis CopilotQuotaManager      │
         │  • TenantScopedRepository (AST collection guard)       │
-        │  • FieldPermissionManager (read/write/masked/hidden)   │
-        │  • Draft-07 JSON Schema Validation (in-memory cached)  │
-        │  • RFC 7232 / 6585 Optimistic Concurrency Control      │
-        │  • Safe AST JSONLogic Evaluator (Zero eval / Re2)      │
+        │  • FieldPermissionManager (write/read/masked/hidden)   │
+        │  • Draft-07 JSON Schema Validation + Safe AST Rules    │
+        │  • RFC 7232 / 6585 ETag OCC + Idempotency Engine       │
         └──────────────┬──────────────────────────┬──────────────┘
                        │                          │
         (ORM Models)   ▼                          ▼  (PyMongo Multi-Doc Transactions)
      PostgreSQL 16 Storage                   MongoDB 7.0 Replica Set (rs0)
     ┌──────────────────────┐                ┌──────────────────────────────────┐
-    │ • auth_tenants       │                │ • object_types (versioned schemas)│
+    │ • auth_tenants       │                │ • object_types (versioned + arch)│
     │ • auth_users         │                │ • records (compound wildcard idx)│
     │ • auth_memberships   │                │ • unique_keys (HMAC-SHA256 hash) │
     │ • auth_api_keys      │                │ • audit_events (role-masked logs)│
     │ • webhook_endpoints  │                │ • outbox (thin events + TTL)     │
-    └──────────────────────┘                └────────────────┬─────────────────┘
+    └──────────────────────┘                │ • copilot_threads / checkpoints  │
+                                            └────────────────┬─────────────────┘
                                                              │
                                           Atomic Leased Claim│
                                           {$or: [pending,    │
@@ -66,39 +69,43 @@ React Studio App (apps/web + Tailwind CSS v4) + @schemaloom/schema-renderer
 ```
 
 ![SchemaLoom Studio Interface Illustration](docs/images/studio-preview.svg)
-*Figure 1: Architectural illustration of the SchemaLoom Studio user interface (Schema Designer, State Machine DAG visualizer, and Dynamic Record Explorer with Role-Based Field Masking).*
+*Figure 1: Architectural illustration of the SchemaLoom Studio interface (Schema Designer, Approval Flow visualizer, and Dynamic Record Explorer with Role-Based Field Masking).*
 
 ---
 
 ## 2. Core Product Capabilities
 
-### 1. Schema Registry & Monotonic Versioning
-- **Draft & Immutable Published Versions**: Schemas evolve safely through an editable `draft` state before being frozen into immutable, monotonically incrementing version snapshots (`v1`, `v2`, ...).
-- **7 Supported Field Types**: `text`, `number`, `boolean`, `date`, `enum`, `reference` (foreign custom objects), and `list`.
-- **Pre-Compiled JSON Schema Engine**: Schema definitions compile into Draft-07 JSON Schema structures cached in-process via an LRU cache.
-- **Compatibility Checker**: Validates proposed schema mutations, categorizing changes into non-breaking (adding optional fields) vs. breaking (modifying types, adding required fields), requiring an explicit `is_breaking=True` acknowledgment.
-- **Linear-Time ReDoS Protection**: All regular expression validation rules are checked against Google's `re2` engine (C++ linear-time guarantee, max pattern length 100 characters; backreferences and lookarounds strictly forbidden).
+### 1. Multi-Tenant Auth, Teams & API Key Lifecycle
+- **Real Accounts & Multi-Workspace Switching**: Self-serve registration (`/api/v1/auth/register/`) provisions a user, workspace, and optional starter schema; users can belong to multiple workspaces (`/tenants/`, `/switch-tenant/`, `/workspaces/`), update display profiles (`/me/`), and rotate passwords (`/change-password/`).
+- **Team Directory & Last-Admin Protection**: Admins manage workspace members (`/members/`) with role updates (`admin`, `editor`, `viewer`), blocking cross-tenant tampering and preventing removal or demotion of the final active Admin.
+- **Machine-to-Machine API Keys**: Admins mint scoped credentials (`sl_<prefix>_<secret>` revealed once at creation), inspect key metadata, copy ready-made `curl` snippets, and revoke keys immediately (`DELETE /api/v1/auth/api-keys/<id>/`).
+- **1-Click Guest Demo Sandbox**: Visitors can spin up an isolated ephemeral tenant (`POST /api/v1/auth/demo-sandbox/`) with live role switching (`Admin`, `Editor`, `Viewer`) to test privacy masking and approvals without signing up.
 
-### 2. Field-Level RBAC & Masking Matrix
-Granular permissions configure access per field per role (`admin`, `editor`, `viewer`):
-- `write`: Unrestricted read and mutation privileges.
-- `read`: Read-only access; mutation attempts immediately fail with `403 Forbidden`.
-- `masked`: Sensitive field values are transformed into `***MASKED***` across all REST queries, Webhook egress payloads, and S3 CSV exports.
-- `hidden`: Field keys and values are completely omitted from responses and exports.
+### 2. Schema Registry, Versioning & Object Lifecycle
+- **Draft → Immutable Publishing**: Schemas evolve safely in `draft` state before publishing into immutable versions (`v1`, `v2`, ...) or soft-archiving (`DELETE /api/v1/schemas/types/<slug>/`).
+- **7 Supported Field Types**: `text`, `number`, `boolean`, `date`, `enum`, `reference` (foreign custom object links with `?expand=`), and `list`.
+- **Compatibility Checker & ReDoS Guard**: Categorizes proposed updates into non-breaking vs. breaking changes (`allow_breaking` required for destructive edits) and validates regex rules with Google's linear-time `re2` engine (max 100 chars; lookarounds/backreferences blocked).
 
-### 3. Deterministic Workflow Engine
-- Declarative finite-state machine defining valid states (`draft`, `submitted`, `approved`, `rejected`, `paid`) and role-authorized transitions.
-- **Safe JSONLogic AST Evaluator**: Custom recursive tree-walking interpreter enforcing strict boundaries: maximum recursion depth $\le 10$, total AST node count $\le 50$, with **zero Python `eval()` or `exec()`**.
-- **Atomic Compare-and-Set Transitions**: State transitions execute atomically inside MongoDB multi-document transactions. Concurrent transition races uniformly resolve with `409 Conflict`.
+### 3. Records Explorer, Audit Trails & Field-Level RBAC
+- **Dynamic Tables, Forms & Server Filtering**: `@schemaloom/schema-renderer` compiles the active schema into validated inputs, sortable tables, server-backed stage filters (`filter[state]`), cursor pagination, and role-masked CSV exports.
+- **Field-Level Privacy Matrix**: Per-field permissions (`write`, `read`, `masked`, `hidden`) enforce `***MASKED***` redaction and complete field stripping across REST responses, webhook payloads, S3 exports, and Copilot tools.
+- **Record & Workspace Audit Timelines**: Chronological timelines (`/api/v1/o/<slug>/<id>/activity/` and `/api/v1/audit/`) track creates, updates, deletions, and state transitions while stripping `hidden` field names from `changed_fields` for non-Admins.
 
-### 4. Embedded Schema & Workflow Copilot (LangGraph + Google GenAI)
-- **Multi-Turn Stateful Orchestration**: Built with **LangGraph** (`StateGraph`) backed by a `TenantScopedMongoCheckpointer` scoped strictly by `(tenant_id, principal_id, thread_id)`, preventing cross-tenant or cross-user thread hijacking.
-- **Google GenAI SDK (`gemini-3.5-flash-lite`) & SSE Streaming**: Streams incremental tokens, tool execution trace pills, and interactive approval payloads over Server-Sent Events (`/api/v1/copilot/chat/` & `/threads/{id}/resume/`) directly to the Tailwind v4 React slide-over drawer.
-- **Immediate Read Tools + RBAC Masking Guardrails**:
-  - `get_tenant_schemas()` and `query_tenant_records()` execute immediately through `TenantScopedRepository` and `FieldPermissionManager`, stripping `hidden` fields and replacing `masked` fields with `***MASKED***` **before** records enter LLM context (and rejecting filter/sort probes on masked/hidden fields).
-- **Human-in-the-Loop (HITL) Write Gates via LangGraph `interrupt()`**:
-  - `propose_object_schema` and `create_tenant_records` validate arguments upfront with **Pydantic v2 + Google `re2` + Draft-07 compilation**, then pause via `interrupt()` inside a side-effect-free approval node and render interactive preview cards (`Approve / Reject`) in chat. Mutations commit via existing idempotent `RecordService` / `SchemaRegistryService` only upon approval and immediately refresh the React workspace.
-- **1-Click Guest Demo Sandbox & Redis Quota Guard**: Visitors can spin up an isolated ephemeral tenant (`POST /api/v1/auth/demo-sandbox/`) pre-seeded with schemas/records and role-switching (`POST /api/v1/auth/demo-sandbox/switch-role/`), protected by per-session Redis rate limiting (`20 messages/hour`).
+### 4. Deterministic Workflow Engine
+- **Visual State Machines & Safe AST Rules**: Declarative states (`draft`, `submitted`, `approved`, `rejected`, `paid`) rendered as live Mermaid DAGs, paired with a custom JSONLogic tree-walking evaluator (`depth <= 10`, `nodes <= 50`, **zero `eval()`/`exec()`**).
+- **Atomic Transitions**: Stage changes run inside MongoDB multi-document transactions, resolving concurrent race conditions deterministically with `409 Conflict`.
+
+### 5. Embedded AI Copilot (LangGraph + Google GenAI + Redis Caching)
+- **Stateful Multi-Turn Agent**: `StateGraph` orchestrated by **LangGraph** and **Google GenAI** (`gemini-3.5-flash-lite`) over SSE (`/api/v1/copilot/chat/`, `/threads/{id}/resume/`), persisted in MongoDB via `TenantScopedMongoCheckpointer` scoped by `(tenant_id, principal_id, thread_id)`.
+- **Human-in-the-Loop (HITL) Governance**: Read tools (`get_tenant_schemas`, `query_tenant_records`) obey RBAC masking; write tools (`propose_object_schema`, `create_tenant_records`) validate inputs with Pydantic + Draft-07 compilation, pause at `interrupt()`, and commit only after explicit user approval.
+- **Two-Tier Redis Caching & Quota Guard**:
+  - **Prompt-Versioned FAQ Cache (`CopilotResponseCache`)**: Caches allowlisted product-documentation prompts in Redis (keyed by model + prompt-spec SHA-256), streaming cached answers via SSE while still persisting turns to MongoDB for follow-up continuity—never caching live tenant queries.
+  - **O(1) Versioned Schema Cache (`CopilotSchemaCache`)**: Caches role-filtered `get_tenant_schemas()` projections per `(tenant_id, version, role)` and invalidates all roles in O(1) via version-token bumps on schema publish/archive.
+  - **Rate Limiting**: Redis pipeline quota enforcement (`20 messages/hour` per session).
+
+### 6. Self-Serve Webhooks Console & Settings Studio
+- **Webhook Management & DLQ Inspection**: Admins register HTTPS webhook endpoints with topic wildcards (`records.*`), masking roles, pause/resume toggles (`/api/v1/webhooks/`), and inspect exhausted dead-letter deliveries (`/api/v1/webhooks/deliveries/`).
+- **Production Studio Shell**: Built with React 19, TypeScript, and Tailwind CSS v4 featuring light/dark themes, responsive slide-over inspectors, and global toast feedback.
 
 ---
 
@@ -141,106 +148,27 @@ Granular permissions configure access per field per role (`admin`, `editor`, `vi
 
 ## 4. Test Suite & Reliability Matrix
 
-The platform is verified by **68 automated tests** (60 backend Python tests covering concurrency, isolation, schema evolution, AST evaluation, chaos recovery, and LangGraph AI Copilot HITL/sandbox invariants; 8 frontend unit tests covering schema validation and permission rules):
+Verified by **79 automated tests** (**71 backend pytest cases** + **8 frontend package tests**) plus Ruff lint/formatting and GitHub Actions CI + SonarCloud checks:
 
+| Suite | Coverage Highlights | Count |
+| :--- | :--- | :---: |
+| **Chaos & Outbox Recovery** (`tests/chaos/`) | Relay crash before/after SQS publish with zero lost or duplicated side effects | 2 |
+| **Concurrency & Workflow** (`tests/concurrency/`) | 50-thread idempotency dedup (`→ 1` record), `422` payload mismatch, `428`/`412` ETag races, approval conflicts | 11 |
+| **AI Copilot, History & Caching** (`tests/copilot/`) | RBAC tool masking, HITL `interrupt()` reject/approve, per-user thread isolation, FAQ cache, O(1) schema invalidation, Redis quotas | 9 |
+| **Tenant Isolation, Teams & Keys** (`tests/isolation/`) | Cross-tenant token/API-key tampering (`404`), password rotation, last-Admin protection, key revocation, AST repository guard, throttling | 22 |
+| **Webhooks, Audit & Core Units** (`tests/unit/`) | SSRF IP validation & TLS SNI pinning, DLQ routing, audit `hidden`-field redaction, schema evolution, JSONLogic AST bounds, wildcard cursor pagination | 27 |
+| **Frontend Package** (`packages/schema-renderer/`) | Schema field validation constraints, role-based RBAC masking/hiding, component exports | 8 |
+
+Run locally:
 ```bash
-============================= test session starts =============================
-platform win32 -- Python 3.11.9, pytest-9.2.0, pluggy-1.7.0 -- apps/api/.venv/Scripts/python.exe
-cachedir: .pytest_cache
-django: version: 5.1.15, settings: config.settings (from ini)
-rootdir: Custom_Objects_Workflow_Studio
-configfile: pytest.ini
-testpaths: tests
-plugins: anyio-4.16.0, langsmith-0.16.9, django-4.14.0, mock-3.17.0
-collecting ... collected 60 items
+# Backend lint, formatting check, and full 71-test suite (use .venv/bin/... on macOS/Linux)
+.\apps\api\.venv\Scripts\ruff.exe check .
+.\apps\api\.venv\Scripts\ruff.exe format --check .
+.\apps\api\.venv\Scripts\pytest.exe -v
 
-tests/chaos/test_relay_worker_crash.py::TestRelayWorkerCrashAndDeduplication::test_relay_crash_before_sqs_publish_zero_lost_events PASSED [  1%]
-tests/chaos/test_relay_worker_crash.py::TestRelayWorkerCrashAndDeduplication::test_relay_crash_after_sqs_publish_zero_duplicate_effects PASSED [  3%]
-tests/concurrency/test_etag_concurrency.py::TestETagConcurrencyAndLostUpdates::test_missing_if_match_returns_428 PASSED [  5%]
-tests/concurrency/test_etag_concurrency.py::TestETagConcurrencyAndLostUpdates::test_stale_etag_returns_412_precondition_failed PASSED [  6%]
-tests/copilot/test_copilot_agent.py::TestCopilotAgentAndSandbox::test_read_tools_enforce_tenant_isolation_and_field_masking PASSED [  8%]
-tests/copilot/test_copilot_agent.py::TestCopilotAgentAndSandbox::test_viewer_cannot_filter_on_hidden_field PASSED [ 10%]
-tests/copilot/test_copilot_agent.py::TestCopilotAgentAndSandbox::test_schema_proposal_hitl_reject_then_approve_and_regex_guard PASSED [ 11%]
-tests/copilot/test_copilot_agent.py::TestCopilotAgentAndSandbox::test_create_tenant_records_hitl_and_outbox_commit PASSED [ 13%]
-tests/copilot/test_copilot_agent.py::TestCopilotAgentAndSandbox::test_redis_quota_limiter_and_missing_api_key_behavior PASSED [ 15%]
-tests/copilot/test_copilot_agent.py::TestCopilotAgentAndSandbox::test_demo_sandbox_provisioning_and_role_switching PASSED [ 16%]
-tests/isolation/test_field_masking_rbac.py::TestFieldMaskingAndRBAC::test_viewer_never_sees_hidden_fields PASSED [ 18%]
-tests/isolation/test_field_masking_rbac.py::TestFieldMaskingAndRBAC::test_editor_sees_read_and_masked_fields PASSED [ 20%]
-tests/isolation/test_field_masking_rbac.py::TestFieldMaskingAndRBAC::test_viewer_write_attempt_rejected_with_403 PASSED [ 21%]
-tests/isolation/test_isolation_matrix.py::TestTenantIsolationMatrix::test_cross_tenant_token_tampering_rejected PASSED [ 23%]
-tests/isolation/test_isolation_matrix.py::TestTenantIsolationMatrix::test_multi_tenant_user_header_switching PASSED [ 25%]
-tests/isolation/test_isolation_matrix.py::TestTenantIsolationMatrix::test_api_key_tenant_isolation PASSED [ 26%]
-tests/isolation/test_isolation_matrix.py::TestTenantIsolationMatrix::test_data_plane_cross_tenant_isolation_matrix PASSED [ 28%]
-tests/isolation/test_records_api.py::TestRecordsApiIsolationAndQueries::test_record_crud_lifecycle_and_validation PASSED [ 30%]
-tests/isolation/test_records_api.py::TestRecordsApiIsolationAndQueries::test_reference_expansion PASSED [ 31%]
-tests/isolation/test_records_api.py::TestRecordsApiIsolationAndQueries::test_cross_tenant_record_access_returns_404 PASSED [ 33%]
-tests/isolation/test_schema_apis.py::TestSchemaApiIsolationAndLifecycle::test_admin_can_save_draft_and_publish PASSED [ 35%]
-tests/isolation/test_schema_apis.py::TestSchemaApiIsolationAndLifecycle::test_editor_cannot_create_or_publish_schemas PASSED [ 36%]
-tests/isolation/test_schema_apis.py::TestSchemaApiIsolationAndLifecycle::test_cross_tenant_schema_access_returns_404 PASSED [ 38%]
-tests/isolation/test_schema_apis.py::TestSchemaApiIsolationAndLifecycle::test_breaking_change_without_flag_rejected PASSED [ 40%]
-tests/isolation/test_throttling.py::TestTenantRateThrottling::test_tenant_rate_throttle_blocks_excess_requests PASSED [ 41%]
-tests/unit/test_csv_exporter.py::TestCSVStreamingExporter::test_export_records_to_s3_deterministic_key PASSED [ 43%]
-tests/unit/test_csv_exporter.py::TestCSVStreamingExporter::test_export_records_to_s3_masks_fields_for_viewer_and_editor PASSED [ 45%]
-tests/unit/test_csv_exporter.py::TestCSVStreamingExporter::test_audit_log_omits_sensitive_payload_data PASSED [ 46%]
-tests/unit/test_pagination_wildcard_explain.py::TestPaginationAndWildcardIndexing::test_composite_cursor_pagination_page_traversal PASSED [ 48%]
-tests/unit/test_pagination_wildcard_explain.py::TestPaginationAndWildcardIndexing::test_wildcard_compound_index_initialization PASSED [ 50%]
-tests/unit/test_schema_evolution.py::TestSchemaEvolutionAndLegacyRecords::test_legacy_record_readable_and_updatable_after_schema_bump PASSED [ 51%]
-tests/unit/test_webhook_dispatcher.py::TestWebhookDispatcher::test_ssrf_protection_rejects_private_and_metadata_ips PASSED [ 53%]
-tests/unit/test_webhook_dispatcher.py::TestWebhookDispatcher::test_anti_replay_hmac_signature PASSED [ 55%]
-tests/unit/test_webhook_dispatcher.py::TestWebhookDispatcher::test_webhook_payload_masks_sensitive_fields_for_viewer PASSED [ 56%]
-tests/unit/test_webhook_dispatcher.py::TestWebhookDispatcher::test_ip_pinning_and_tls_sni_preservation PASSED [ 58%]
-tests/unit/test_webhook_dlq.py::TestWebhookRetryAndDLQ::test_failing_webhook_retries_and_routes_to_dlq PASSED [ 60%]
-tests/concurrency/test_idempotency_concurrency.py::TestIdempotencyConcurrency::test_50_concurrent_identical_requests_produce_one_record PASSED [ 61%]
-tests/concurrency/test_idempotency_concurrency.py::TestIdempotencyConcurrency::test_idempotency_key_payload_mismatch_returns_422 PASSED [ 63%]
-tests/concurrency/test_idempotency_concurrency.py::TestIdempotencyConcurrency::test_principal_scoping_prevents_cross_user_key_clashes PASSED [ 65%]
-tests/concurrency/test_unique_vs_idempotency.py::TestUniqueVsIdempotencyDisambiguation::test_idempotent_replay_vs_unique_collision PASSED [ 66%]
-tests/concurrency/test_workflow_guards.py::TestWorkflowGuardsAndRaces::test_viewer_forbidden_from_submitting PASSED [ 68%]
-tests/concurrency/test_workflow_guards.py::TestWorkflowGuardsAndRaces::test_condition_guard_rejects_amount_over_limit PASSED [ 70%]
-tests/concurrency/test_workflow_guards.py::TestWorkflowGuardsAndRaces::test_valid_transition_and_audit_outbox_emission PASSED [ 71%]
-tests/concurrency/test_workflow_guards.py::TestWorkflowGuardsAndRaces::test_available_transitions_endpoint PASSED [ 73%]
-tests/concurrency/test_workflow_guards.py::TestWorkflowGuardsAndRaces::test_concurrent_approve_and_reject_race PASSED [ 75%]
-tests/isolation/test_ast_repository_enforcement.py::test_ast_forbids_direct_collection_access PASSED [ 76%]
-tests/unit/test_jsonlogic_limits.py::TestSafeJSONLogicEvaluatorLimits::test_valid_rule_evaluates_successfully PASSED [ 78%]
-tests/unit/test_jsonlogic_limits.py::TestSafeJSONLogicEvaluatorLimits::test_recursion_depth_limit_exceeded_raises_error PASSED [ 80%]
-tests/unit/test_jsonlogic_limits.py::TestSafeJSONLogicEvaluatorLimits::test_node_count_limit_exceeded_raises_error PASSED [ 81%]
-tests/unit/test_jsonlogic_limits.py::TestSafeJSONLogicEvaluatorLimits::test_disallowed_operator_rejected PASSED [ 83%]
-tests/unit/test_repository.py::test_repository_requires_tenant_id PASSED [ 85%]
-tests/unit/test_repository.py::test_insert_one_enforces_tenant_id PASSED [ 86%]
-tests/unit/test_repository.py::test_insert_one_rejects_mismatched_tenant_id PASSED [ 88%]
-tests/unit/test_repository.py::test_find_one_strict_tenant_isolation PASSED [ 90%]
-tests/unit/test_repository.py::test_find_excludes_soft_deleted PASSED    [ 91%]
-tests/unit/test_repository.py::test_aggregate_injects_tenant_match PASSED [ 93%]
-tests/unit/test_schemas.py::test_re2_redos_protection PASSED             [ 95%]
-tests/unit/test_schemas.py::test_json_schema_compiler_all_7_types PASSED [ 96%]
-tests/unit/test_schemas.py::test_compatibility_checker_rules PASSED      [ 98%]
-tests/unit/test_unique_keys.py::test_dynamic_uniqueness_engine PASSED    [100%]
-
-============================= 60 passed in 39.93s =============================
-```
-
-Frontend Component Validation Tests (`packages/schema-renderer`):
-```bash
-> @schemaloom/schema-renderer@0.1.0 test
-> node --test test/schemaRenderer.test.mjs
-
-▶ Schema Validation Utilities
-  ✔ detects missing required fields (0.49ms)
-  ✔ validates text length constraints (0.15ms)
-  ✔ validates numeric range constraints (0.08ms)
-  ✔ validates enum option membership (0.07ms)
-✔ Schema Validation Utilities (1.44ms)
-▶ Field-Level Permission RBAC
-  ✔ hides restricted fields for viewer (0.66ms)
-  ✔ masks restricted fields for editor (0.08ms)
-  ✔ allows full write access for admin (0.07ms)
-✔ Field-Level Permission RBAC (0.93ms)
-▶ Component Functionality & Exports
-  ✔ exports valid React component definitions (0.07ms)
-✔ Component Functionality & Exports (0.16ms)
-ℹ tests 8
-ℹ suites 3
-ℹ pass 8
-ℹ fail 0
+# Frontend renderer tests and production bundle
+npm test --workspace=@schemaloom/schema-renderer
+npm run build --workspaces
 ```
 
 ---
@@ -336,25 +264,21 @@ Raw execution plan for query executing on dynamic polymorphic path `{ "data.amou
 
 ## 6. Reusable Component Studio & Tailwind CSS v4 Design System
 
-The frontend architecture decouples UI presentation into `@schemaloom/schema-renderer` styled with utility-first **Tailwind CSS v4** (`@tailwindcss/vite`, scanning both `apps/web/src` and `packages/schema-renderer/src` via `@source`):
+The frontend architecture decouples schema-driven presentation into `@schemaloom/schema-renderer` styled with **Tailwind CSS v4** (`@tailwindcss/vite`, scanning both `apps/web/src` and `packages/schema-renderer/src` via `@source`):
 
-- `<SchemaForm>`: Dynamically renders inputs for all 7 field types (`text`, `number`, `boolean`, `date`, `enum`, `reference`, `list`), applies client-side validation rules, and honors role-based field restrictions (`read`, `masked`, `hidden`).
-- `<SchemaTable>`: Sortable headers, masked data badges, and composite cursor pagination controls.
-- `<WorkflowActions>`: Contextual state transition buttons with condition indicators and role authorization checks.
-- `<CopilotDrawer>` & `<ApprovalPreviewCard>`: Real-time SSE streaming chat UI with interactive tool traces, starter prompts, and HITL schema/record approval cards.
-
-### Component Stories
-Story definitions for isolated component inspection reside in `packages/schema-renderer/src/stories/`:
-- `SchemaForm.stories.tsx`, `SchemaTable.stories.tsx`, and `WorkflowActions.stories.tsx`.
+- `<SchemaForm>` & `<SchemaTable>`: Dynamically render all 7 field types with client-side validation, sortable columns, masked badges, reference expansion labels, and cursor pagination.
+- `<WorkflowActions>`: Contextual state transition triggers with condition hints and role checks.
+- `<CopilotDrawer>` & `<ApprovalPreviewCard>`: Real-time SSE streaming drawer with Markdown rendering, tool execution pills, conversation history sidebar, and interactive HITL schema/record preview cards.
+- `<SettingsView>`: Unified workspace settings console for Profile & Password security, Workspace Audit Log, Team directory, API Key lifecycle (`curl` quickstart), and Webhooks/DLQ monitoring.
 
 ---
 
 ## 7. Known Limitations & Engineering Trade-offs
 
-1. **Throttle State & Multi-Node Scaling**: `TenantRateThrottle` and `CopilotQuotaManager` integrate with **Redis 7** when `REDIS_URL` is configured (using atomic Redis pipelines for Copilot hourly quotas and Django's `RedisCache` for multi-worker throttle synchronization), automatically falling back to Django `LocMemCache` in standalone offline tests.
-2. **Wildcard Index Write Amplification**: The MongoDB compound wildcard index (`data.$**`) creates an index entry for every nested field in a record. While this grants unlimited dynamic querying and filtering, tenants storing objects with 50+ nested properties will observe higher write latency compared to fixed schemas.
-3. **Historical Record Evolution Backfill**: Schema version bumps support forward-compatible reads for legacy records. Large-scale structural backfills (e.g., adding mandatory defaults to millions of historical documents) are executed asynchronously via background worker scripts rather than inline during HTTP requests.
-4. **Soft Delete Uniqueness Release**: When a record is soft-deleted, its entry in `unique_keys` is removed inside the transaction. This intentionally frees the unique value for reuse, while preserving full audit logs and historical record state.
+1. **Throttle & Cache Multi-Node Scaling**: `TenantRateThrottle`, `CopilotQuotaManager`, `CopilotResponseCache`, and `CopilotSchemaCache` integrate with **Redis 7** when `REDIS_URL` is configured (falling back cleanly to Django `LocMemCache` in standalone offline tests).
+2. **Wildcard Index Write Amplification**: The MongoDB compound wildcard index (`data.$**`) indexes nested properties dynamically, trading slight write amplification on very wide objects (50+ nested fields) for zero-migration arbitrary filtering.
+3. **Historical Record Evolution Backfill**: Schema version bumps support forward-compatible reads for legacy records; bulk structural backfills are handled asynchronously by background scripts rather than inline during HTTP requests.
+4. **Soft Delete Uniqueness Release**: When a record is soft-deleted, its `unique_keys` lock row is removed inside the transaction, freeing the value for reuse while preserving `audit_events`.
 
 ---
 
