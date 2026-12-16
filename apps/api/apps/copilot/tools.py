@@ -7,6 +7,7 @@ from core.permissions import FieldPermissionManager
 from core.repository import TenantScopedRepository
 
 from apps.authentication.models import RoleChoices
+from apps.copilot.cache import CopilotSchemaCache
 from apps.copilot.schemas import (
     CreateTenantRecordsInput,
     ProposeObjectSchemaInput,
@@ -34,7 +35,11 @@ class CopilotToolset:
         self.record_service = RecordService(self.repo)
 
     def get_tenant_schemas(self) -> dict[str, Any]:
-        """Lists custom object definitions visible to the tenant and role."""
+        """Lists custom object definitions visible to the tenant and role (O(1) version-cached)."""
+        cached = CopilotSchemaCache.get_schemas(self.tenant_id, self.role)
+        if cached is not None:
+            return cached
+
         schemas = self.schema_service.list_latest_published()
         serialized: list[dict[str, Any]] = []
         for s in schemas:
@@ -68,7 +73,9 @@ class CopilotToolset:
                     "workflow": s.get("workflow", {}),
                 }
             )
-        return {"object_types": serialized, "count": len(serialized)}
+        payload = {"object_types": serialized, "count": len(serialized)}
+        CopilotSchemaCache.set_schemas(self.tenant_id, self.role, payload)
+        return payload
 
     def query_tenant_records(self, raw_args: dict[str, Any]) -> dict[str, Any]:
         """Queries tenant records while strictly enforcing field RBAC and masking."""

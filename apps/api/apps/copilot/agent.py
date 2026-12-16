@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from collections.abc import Iterator
 from typing import Any, Protocol, TypedDict
@@ -10,6 +11,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from apps.copilot.cache import CopilotResponseCache
 from apps.copilot.checkpointer import TenantScopedMongoCheckpointer
 from apps.copilot.schemas import (
     CreateTenantRecordsInput,
@@ -72,6 +74,21 @@ def build_tool_declarations() -> list[types.Tool]:
     return [types.Tool(function_declarations=declarations)]
 
 
+PLATFORM_KNOWLEDGE_PROMPT = """## Platform Knowledge (For Technical or Product Questions)
+- **What SchemaLoom Does for Users:** Teams define custom business objects (like Invoices, Support Tickets, Vendors, or Assets) with custom fields, validation rules, duplicate prevention, approval stages, and role-based field privacy—and SchemaLoom automatically generates forms, tables, and API endpoints without custom code.
+- **Technical Architecture (share when asked how SchemaLoom works under the hood):**
+  - Control Plane: Django 5.1 + DRF serving a single generic polymorphic ViewSet (`/api/v1/o/{type}/`) compiled into Draft-07 JSON Schema.
+  - Hybrid Persistence: PostgreSQL 16 (users, tenants, RBAC memberships, API keys, webhooks) + MongoDB 7.0+ Replica Set (`object_types`, `records`, `unique_keys` with HMAC-SHA256 hashing, `audit_events`, `outbox`) enforced strictly via `TenantScopedRepository`.
+  - Field Types & Validation: `text`, `number`, `boolean`, `date`, `enum`, `reference`, `list` with Google `re2` linear-time regex safety.
+  - Reliability & Guardrails: Single-transaction `Idempotency-Key`, ETag Optimistic Concurrency Control (`If-Match`, `428`/`412`), AST JSONLogic workflow evaluator (`depth <= 10`, `nodes <= 50`, zero `eval()`), Transactional Outbox → AWS SQS → SSRF-hardened HMAC webhooks (IP pinning + TLS SNI + DLQ) and streaming S3 CSV exports, plus field-level masking (`write`, `read`, `masked`, `hidden`) and Redis per-session rate limiting."""
+
+
+def get_faq_prompt_version(model_name: str | None = None) -> str:
+    active_model = model_name or getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
+    raw = f"{active_model}:{PLATFORM_KNOWLEDGE_PROMPT}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
 def build_system_instruction(tenant_slug: str, tenant_id: str, role: str) -> str:
     return f"""You are **SchemaLoom Assistant**, a friendly, capable AI helper built inside the SchemaLoom Custom Objects & Workflow Platform.
 
@@ -83,13 +100,7 @@ def build_system_instruction(tenant_slug: str, tenant_id: str, role: str) -> str
   - Never fabricate records or field definitions—always call tools to check live workspace data first.
   - Strictly respect role privacy: never expose or guess values hidden or masked for `{role}`.
 
-## Platform Knowledge (For Technical or Product Questions)
-- **What SchemaLoom Does for Users:** Teams define custom business objects (like Invoices, Support Tickets, Vendors, or Assets) with custom fields, validation rules, duplicate prevention, approval stages, and role-based field privacy—and SchemaLoom automatically generates forms, tables, and API endpoints without custom code.
-- **Technical Architecture (share when asked how SchemaLoom works under the hood):**
-  - Control Plane: Django 5.1 + DRF serving a single generic polymorphic ViewSet (`/api/v1/o/{{type}}/`) compiled into Draft-07 JSON Schema (LRU-cached per immutable version).
-  - Hybrid Persistence: PostgreSQL 16 (users, tenants, RBAC memberships, API keys, webhooks) + MongoDB 7.0+ Replica Set (`object_types`, `records`, `unique_keys` with HMAC-SHA256 hashing, `audit_events`, `outbox`) enforced strictly via `TenantScopedRepository`.
-  - Field Types & Validation: `text`, `number`, `boolean`, `date`, `enum`, `reference`, `list` with Google `re2` linear-time regex safety.
-  - Reliability & Guardrails: Single-transaction `Idempotency-Key`, ETag Optimistic Concurrency Control (`If-Match`, `428`/`412`), AST JSONLogic workflow evaluator (`depth <= 10`, `nodes <= 50`, zero `eval()`), Transactional Outbox → AWS SQS → SSRF-hardened HMAC webhooks (IP pinning + TLS SNI + DLQ) and streaming S3 CSV exports, plus field-level masking (`write`, `read`, `masked`, `hidden`) and Redis per-session rate limiting.
+{PLATFORM_KNOWLEDGE_PROMPT}
 
 ## Tooling Instructions
 1. Call `get_tenant_schemas` when users ask what objects exist or before adding records so field names and types match exactly.
@@ -104,6 +115,12 @@ class GoogleGenAIRunner:
     def __init__(self, api_key: str | None = None, model: str | None = None):
         self.api_key = api_key if api_key is not None else getattr(settings, "GEMINI_API_KEY", "")
         self.model = model or getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self._client: genai.Client | None = None
+
+    def _get_client(self) -> genai.Client:
+        if self._client is None:
+            self._client = genai.Client(api_key=self.api_key)
+        return self._client
 
     @staticmethod
     def _to_genai_contents(messages: list[dict[str, Any]]) -> list[types.Content]:
@@ -161,7 +178,7 @@ class GoogleGenAIRunner:
                 "GEMINI_API_KEY is not configured. Populate GEMINI_API_KEY in .env to run Copilot queries."
             )
 
-        client = genai.Client(api_key=self.api_key)
+        client = self._get_client()
         contents = self._to_genai_contents(messages)
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
@@ -208,6 +225,7 @@ class CopilotState(TypedDict):
     pending_write_queue: list[dict[str, Any]]
     pending_tool_responses: list[dict[str, Any]]
     approval_decision: dict[str, Any] | None
+    last_turn_cached: bool | None
 
 
 def _summarize_tool_result(tool_name: str, result: dict[str, Any]) -> str:
@@ -243,13 +261,35 @@ def build_copilot_graph(
 
     def agent_node(state: CopilotState) -> dict[str, Any]:
         writer = get_stream_writer()
+        messages = state["messages"]
+        is_fresh_user_turn = len(messages) == 1 and messages[0].get("role") == "user"
+        prompt_text = str(messages[0].get("text", "")) if is_fresh_user_turn else ""
+        prompt_version = get_faq_prompt_version(getattr(runner, "model", None))
+
+        if is_fresh_user_turn:
+            cached_reply = CopilotResponseCache.get_cached_faq(prompt_text, prompt_version)
+            if cached_reply:
+                for chunk in CopilotResponseCache.chunk_cached_text(cached_reply):
+                    writer({"type": "token", "text": chunk})
+                return {
+                    "messages": [
+                        *messages,
+                        {"role": "model", "text": cached_reply, "tool_calls": []},
+                    ],
+                    "pending_write": None,
+                    "pending_write_queue": [],
+                    "pending_tool_responses": [],
+                    "approval_decision": None,
+                    "last_turn_cached": True,
+                }
+
         text_parts: list[str] = []
         raw_parts: list[dict[str, Any]] = []
         tool_calls: list[dict[str, Any]] = []
 
         for event in runner.stream_turn(
             system_instruction=system_instruction,
-            messages=state["messages"],
+            messages=messages,
             tools=tools,
         ):
             if event["type"] == "raw_part":
@@ -267,19 +307,24 @@ def build_copilot_graph(
                     }
                 )
 
+        full_text = "".join(text_parts)
+        if is_fresh_user_turn and not tool_calls and full_text.strip():
+            CopilotResponseCache.set_cached_faq(prompt_text, full_text, prompt_version)
+
         assistant_msg: dict[str, Any] = {
             "role": "model",
-            "text": "".join(text_parts),
+            "text": full_text,
             "tool_calls": tool_calls,
         }
         if raw_parts:
             assistant_msg["raw_parts"] = raw_parts
         return {
-            "messages": [*state["messages"], assistant_msg],
+            "messages": [*messages, assistant_msg],
             "pending_write": None,
             "pending_write_queue": [],
             "pending_tool_responses": [],
             "approval_decision": None,
+            "last_turn_cached": False,
         }
 
     def prepare_tools_node(state: CopilotState) -> dict[str, Any]:
@@ -561,22 +606,27 @@ def run_copilot_stream(
         }
 
     interrupted_payload = None
+    last_turn_cached = False
     try:
         for mode, chunk in graph.stream(
             graph_input, config=config, stream_mode=["custom", "updates"]
         ):
             if mode == "custom":
                 yield chunk
-            elif mode == "updates" and isinstance(chunk, dict) and "__interrupt__" in chunk:
-                interrupts = chunk["__interrupt__"]
-                if interrupts:
-                    interrupted_payload = interrupts[0].value
-                    yield {"type": "approval_required", "payload": interrupted_payload}
+            elif mode == "updates" and isinstance(chunk, dict):
+                if "agent" in chunk and isinstance(chunk["agent"], dict):
+                    last_turn_cached = bool(chunk["agent"].get("last_turn_cached", False))
+                if "__interrupt__" in chunk:
+                    interrupts = chunk["__interrupt__"]
+                    if interrupts:
+                        interrupted_payload = interrupts[0].value
+                        yield {"type": "approval_required", "payload": interrupted_payload}
 
         yield {
             "type": "done",
             "status": "interrupted" if interrupted_payload else "completed",
             "thread_id": thread_id,
+            "cached": last_turn_cached,
         }
     except CopilotConfigurationError as exc:
         yield {"type": "error", "message": str(exc)}
